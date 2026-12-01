@@ -35,60 +35,6 @@
     "cached_messages_hours": 24,
     "enable_debug_logging": true
   },
-  "intelligence_collection": {
-    "extraction": {
-      // Topic prompt extraction model (raw messages -> topic evidence candidates)
-      "provider": "opencode-go",
-      "model": "deepseek-v4-pro",
-      "thinking_level": "high",
-      "max_tokens": 300000,
-      "batch_size": 200
-    },
-    "topic_research": {
-      // Topic research scheduler: daily batch/chunk limits and LLM model config.
-      "enabled": true,
-      "daily": true,
-      "raw_item_limit": 200,
-      "max_chunk_chars": 50000,
-      "model": {
-        "provider": "opencode-go",
-        "name": "deepseek-v4-pro",
-        "options": {}
-      }
-    },
-    "collection": {
-      // Source crawl interval. Topic research runs daily on the UTC schedule below.
-      "interval_minutes": 60,
-      // Topic and raw message retention in days (both default to 180).
-      "ttl_days": 180,
-      "raw_message_retention_days": 180,
-      "backfill_hours": 24,
-      "confidence_threshold": 0.6,
-      "daily_topic_research_enabled": true,
-      "daily_topic_research_time_utc": "03:00"
-    },
-    "topic_enrichment": {
-      // Topic research and merge model configuration.
-      "enabled": true,
-      "provider": "opencode-go",
-      "model": "deepseek-v4-pro",
-      "thinking_level": "high",
-      "min_new_evidence": 3,
-      "max_evidence_per_run": 15,
-      "initial_max_evidence": 20,
-      "raw_text_max_chars": 1000,
-      "min_enrich_interval_hours": 24,
-      "entry_topic_auto_link_threshold": 0.78,
-      "convergence_similarity_threshold": 0.88,
-      "max_convergence_pairs_per_run": 5
-    },
-    "discovery_novelty": {
-      "enabled": true,
-      "similar_threshold": 0.82,
-      "duplicate_like_threshold": 0.90
-    },
-    "sources": {}
-  },
   "telegram_commands": {
     "enabled": true,
     "execution_timeout_minutes": 30,

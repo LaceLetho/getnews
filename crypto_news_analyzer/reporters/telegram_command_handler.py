@@ -13,10 +13,7 @@ Telegram命令处理器
 - 需求16.10: 支持配置授权用户列表，限制命令执行权限
 - 需求16.11: 未授权用户发送命令时返回权限拒绝消息
 
-SHARED INFRASTRUCTURE — Single bot handler registering BOTH news commands
-(/news_analyze, /news_market, /datasource_*) AND intelligence commands
-(/topic_*). Domain grouping: news → /news_analyze, /news_market, /semantic_search,
-/news_tokens, /datasource_*; intelligence → /topic_*.
+Handles news analysis, semantic search, market, status, and datasource commands.
 """
 
 import asyncio
@@ -24,8 +21,6 @@ import logging
 import math
 import os
 import hashlib
-import secrets
-import time
 import threading
 from urllib.parse import quote, urlsplit
 from typing import Dict, Any, List, Optional, Set
@@ -34,7 +29,7 @@ from datetime import datetime, timedelta, timezone
 from collections import defaultdict
 
 from telegram import Update, BotCommand
-from telegram.ext import Application, CommandHandler, ContextTypes, CallbackQueryHandler
+from telegram.ext import Application, CommandHandler, ContextTypes
 
 from ..models import (
     ChatContext,
@@ -43,7 +38,6 @@ from ..models import (
     TelegramCommandConfig,
 )
 from ..utils.timezone_utils import now_utc8, format_datetime_utc8
-from .telegram.intelligence_commands import IntelligenceCommandsMixin
 from .telegram.datasource_commands import DatasourceCommandsMixin
 
 
@@ -62,16 +56,13 @@ class CommandRateLimitState:
             self.last_analyze_command_time = now_utc8() - timedelta(minutes=10)
 
 
-class TelegramCommandHandler(IntelligenceCommandsMixin, DatasourceCommandsMixin):
+class TelegramCommandHandler(DatasourceCommandsMixin):
     """
     Telegram命令处理器
 
     处理用户通过Telegram发送的命令，支持手动触发系统执行。
     """
 
-    INTEL_PAGE_SIZE = 5
-    INTEL_EVIDENCE_PAGE_SIZE = 5
-    INTEL_EVIDENCE_CONTEXT_WINDOW = 5
     TELEGRAM_SAFE_MESSAGE_LIMIT = 4000
 
     def __init__(
@@ -125,21 +116,10 @@ class TelegramCommandHandler(IntelligenceCommandsMixin, DatasourceCommandsMixin)
         # 需求6.3: 缓存用户名到user_id的映射以避免重复API调用
         self._username_cache: Dict[str, str] = {}
 
-        # Intel callback pagination state cache
-        self._callback_state: Dict[str, dict] = {}
-
-        # Telegram may retry webhook deliveries if a handler blocks too long. Track
-        # in-flight and recently completed prompt revisions so one logical request
-        # cannot trigger many LLM calls.
-        self._active_topic_revision_keys: Set[str] = set()
-        self._recent_topic_revision_results: Dict[str, Dict[str, Any]] = {}
-        self._topic_revision_result_ttl_seconds = 15 * 60
-
         # Deduplicate Telegram webhook updates by update_id. Telegram retries
         # webhooks when the handler doesn't respond within its timeout (~10-60s).
-        # Long-running operations (e.g. LLM merge previews) cause the same update
-        # to be delivered repeatedly. We track recently-seen update_ids and skip
-        # duplicates to prevent LLM credit burn from retry storms.
+        # Long-running analysis can cause the same update to be delivered
+        # repeatedly. We track recently-seen update_ids and skip duplicates.
         self._webhook_update_ids_seen: Set[int] = set()
         self._webhook_update_ids_lock = threading.Lock()
 
@@ -211,14 +191,9 @@ class TelegramCommandHandler(IntelligenceCommandsMixin, DatasourceCommandsMixin)
         # NEWS domain commands
         self._register_news_commands(application)
 
-        # INTELLIGENCE domain commands
-        self._register_intelligence_commands(application)
 
         # SHARED infrastructure commands
         application.add_handler(CommandHandler("start", self._handle_start_command))
-        application.add_handler(
-            CallbackQueryHandler(self._handle_topic_callback_query, pattern=r"^topic:")
-        )
         return application
 
     async def _handle_telegram_error(self, update: object, context: Any) -> None:
@@ -255,69 +230,7 @@ class TelegramCommandHandler(IntelligenceCommandsMixin, DatasourceCommandsMixin)
         )
         application.add_handler(CommandHandler("help", self._handle_help_command))
 
-    def _register_intelligence_commands(self, application: Application) -> None:
-        """Register INTELLIGENCE domain Telegram commands.
-
-        Intelligence commands operate on RawIntelligenceItem and IntelligenceTopic data:
-        topic creation, revision, confirmation, listing, findings, prompt, merge, archive.
-        """
-        application.add_handler(CommandHandler("topic_create", self._handle_topic_create_command))
-        application.add_handler(CommandHandler("topic_revise", self._handle_topic_revise_command))
-        application.add_handler(
-            CommandHandler("topic_set_prompt", self._handle_topic_set_prompt_command)
-        )
-        application.add_handler(CommandHandler("topic_confirm", self._handle_topic_confirm_command))
-        application.add_handler(CommandHandler("topic_list", self._handle_topic_list_command))
-        application.add_handler(
-            CommandHandler("topic_findings", self._handle_topic_findings_command)
-        )
-        application.add_handler(CommandHandler("topic_prompt", self._handle_topic_prompt_command))
-        application.add_handler(CommandHandler("topic_merge", self._handle_topic_merge_command))
-        application.add_handler(CommandHandler("topic_archive", self._handle_topic_archive_command))
-        application.add_handler(
-            CommandHandler("topic_sources", self._handle_topic_sources_command)
-        )
-        application.add_handler(
-            CommandHandler("topic_sources_set", self._handle_topic_sources_set_command)
-        )
-        application.add_handler(
-            CommandHandler("topic_sources_add", self._handle_topic_sources_add_command)
-        )
-        application.add_handler(
-            CommandHandler("topic_sources_remove", self._handle_topic_sources_remove_command)
-        )
-
-    def _generate_callback_token(self) -> str:
-        return secrets.token_urlsafe(8)[:10]
-
-    def _cleanup_expired_callback_state(self) -> None:
-        now = time.time()
-        expired_tokens = [
-            token
-            for token, payload in self._callback_state.items()
-            if now - float(payload.get("stored_at", 0.0)) > 900
-        ]
-        for token in expired_tokens:
-            self._callback_state.pop(token, None)
-
-    def _store_callback_state(self, token: str, state: dict) -> None:
-        self._cleanup_expired_callback_state()
-        payload = dict(state)
-        payload["stored_at"] = time.time()
-        self._callback_state[token] = payload
-
-    def _get_callback_state(self, token: str) -> Optional[dict]:
-        state = self._callback_state.get(token)
-        if state is None:
-            return None
-
-        stored_at = float(state.get("stored_at", 0.0))
-        if time.time() - stored_at > 900:
-            self._callback_state.pop(token, None)
-            return None
-
-        return dict(state)
-
+    @staticmethod
     def _is_http_url(url: str) -> bool:
         try:
             parsed = urlsplit(str(url).strip())
@@ -839,20 +752,6 @@ class TelegramCommandHandler(IntelligenceCommandsMixin, DatasourceCommandsMixin)
             commands.append(BotCommand("datasource_list", "查看数据源列表"))
             commands.append(BotCommand("datasource_add", "添加数据源"))
             commands.append(BotCommand("datasource_delete", "删除数据源"))
-            # Intelligence domain
-            commands.append(BotCommand("topic_create", "从主题创建研究草稿"))
-            commands.append(BotCommand("topic_revise", "修订主题提示词"))
-            commands.append(BotCommand("topic_set_prompt", "手动设置主题提示词"))
-            commands.append(BotCommand("topic_confirm", "确认并激活主题"))
-            commands.append(BotCommand("topic_list", "查看主题列表"))
-            commands.append(BotCommand("topic_findings", "查看主题发现"))
-            commands.append(BotCommand("topic_prompt", "查看主题提示词"))
-            commands.append(BotCommand("topic_merge", "合并主题发现"))
-            commands.append(BotCommand("topic_archive", "归档主题"))
-            commands.append(BotCommand("topic_sources", "查看主题数据源关联"))
-            commands.append(BotCommand("topic_sources_set", "设置主题数据源关联"))
-            commands.append(BotCommand("topic_sources_add", "添加主题数据源关联"))
-            commands.append(BotCommand("topic_sources_remove", "移除主题数据源关联"))
 
             await self.application.bot.set_my_commands(commands)
             self.logger.info("Bot命令菜单设置成功")
@@ -1659,50 +1558,6 @@ class TelegramCommandHandler(IntelligenceCommandsMixin, DatasourceCommandsMixin)
                 service = getter()
         return service
 
-    def _get_intelligence_repository(self) -> Optional[Any]:
-        repository = getattr(self.execution_coordinator, "intelligence_repository", None)
-        if repository is None:
-            getter = getattr(self.execution_coordinator, "get_intelligence_repository", None)
-            if callable(getter):
-                repository = getter()
-        return repository
-
-    def _get_topic_prompt_workflow_service(self) -> Optional[Any]:
-        service = getattr(self.execution_coordinator, "topic_prompt_workflow_service", None)
-        if service is not None:
-            return service
-        repository = self._get_intelligence_repository()
-        if repository is None:
-            return None
-        llm_analyzer = getattr(self.execution_coordinator, "llm_analyzer", None)
-        if getattr(llm_analyzer, "client", None) is None:
-            return None
-        from ..intelligence.service_factory import get_topic_prompt_workflow_service
-
-        service = get_topic_prompt_workflow_service(self.execution_coordinator, repository)
-        setattr(self.execution_coordinator, "topic_prompt_workflow_service", service)
-        return service
-
-    def _get_topic_finding_merge_service(self) -> Optional[Any]:
-        service = getattr(self.execution_coordinator, "topic_finding_merge_service", None)
-        if service is not None:
-            return service
-        repository = self._get_intelligence_repository()
-        if repository is None:
-            self.logger.warning("_get_topic_finding_merge_service: intelligence_repository is None")
-            return None
-        llm_analyzer = getattr(self.execution_coordinator, "llm_analyzer", None)
-        if getattr(llm_analyzer, "client", None) is None:
-            self.logger.warning(
-                "_get_topic_finding_merge_service: llm_client is None "
-                f"(llm_analyzer={'present' if llm_analyzer else 'None'})"
-            )
-            return None
-        from ..intelligence.service_factory import get_topic_finding_merge_service
-
-        service = get_topic_finding_merge_service(self.execution_coordinator, repository)
-        setattr(self.execution_coordinator, "topic_finding_merge_service", service)
-        return service
 
     def _execute_semantic_search_and_notify(
         self,
@@ -2056,19 +1911,6 @@ class TelegramCommandHandler(IntelligenceCommandsMixin, DatasourceCommandsMixin)
             user_permissions = [
                 "news_analyze",
                 "semantic_search",
-                "topic_create",
-                "topic_revise",
-                "topic_set_prompt",
-                "topic_confirm",
-                "topic_list",
-                "topic_findings",
-                "topic_prompt",
-                "topic_merge",
-                "topic_archive",
-                "topic_sources",
-                "topic_sources_set",
-                "topic_sources_add",
-                "topic_sources_remove",
                 "news_market",
                 "status",
                 "help",
@@ -2117,7 +1959,7 @@ class TelegramCommandHandler(IntelligenceCommandsMixin, DatasourceCommandsMixin)
             help_text.append(
                 "/datasource_add {json} - 添加数据源\n"
                 "格式: /datasource_add "
-                '{"purpose":"news|intelligence","source_type":"...",'
+                '{"purpose":"news","source_type":"...",'
                 '"tags":["..."],"config_payload":{...}}\n'
                 "\n"
                 "示例 (RSS):\n"
@@ -2149,27 +1991,6 @@ class TelegramCommandHandler(IntelligenceCommandsMixin, DatasourceCommandsMixin)
                 "注意: 如果数据源有活跃的入库任务，将无法删除。\n"
             )
 
-        # Intelligence domain
-        help_text.append("\n🧠 情报研究\n")
-        help_text.append("/topic_create <主题> - 从主题创建研究草稿\n")
-        help_text.append("/topic_revise <topic_id> <反馈> - 修订主题提示词\n")
-        help_text.append("/topic_set_prompt <topic_id> <提示词> - 手动设置主题提示词\n")
-        help_text.append("/topic_confirm <topic_id> - 确认并激活主题\n")
-        help_text.append("/topic_list [page] - 查看主题列表\n")
-        help_text.append("/topic_findings <topic_id> - 查看主题发现\n")
-        help_text.append("/topic_prompt <topic_id> - 查看主题提示词\n")
-        help_text.append("/topic_merge <topic_id> - 合并主题发现\n")
-        help_text.append("/topic_archive <topic_id> - 归档主题\n")
-        help_text.append("/topic_sources <topic_id> - 查看主题数据源关联\n")
-        help_text.append("/topic_sources_set <topic_id> <ds_id...|none> - 设置主题数据源关联\n")
-        help_text.append("/topic_sources_add <topic_id> <ds_id...> - 添加主题数据源关联\n")
-        help_text.append("/topic_sources_remove <topic_id> <ds_id...> - 移除主题数据源关联\n")
-        help_text.append(
-            "\n⚠️ 主题数据源规则:\n"
-            "• 新建主题默认不关联数据源，需显式添加\n"
-            "• 无数据源关联的主题自动跳过每日研究\n"
-            "• 关联变更从下一研究周期生效，不回溯历史\n"
-        )
 
         # Shared
         help_text.append("\n⚙️ 通用\n")

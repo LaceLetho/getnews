@@ -1,8 +1,3 @@
-# SHARED INFRASTRUCTURE — Single FastAPI app hosting BOTH news routes
-# (/analyze, /semantic-search, /datasources) AND intelligence routes (/intelligence/*).
-# Domain grouping is by route prefix: news → /analyze, /semantic-search, /datasources;
-# intelligence → /intelligence/*.
-
 """
 HTTP API服务器
 
@@ -17,7 +12,7 @@ import re
 import asyncio
 import threading
 import uuid
-from typing import TYPE_CHECKING, Annotated, Any, Dict, List, Optional, cast
+from typing import Annotated, Any, Dict, List, Optional, cast
 from urllib.parse import urlsplit, urlunsplit, urlparse
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Depends, Response, Request
@@ -39,11 +34,8 @@ from .domain.models import (
     DataSourceAlreadyExistsError,
     DataSourceInUseError,
     DataSourcePurpose,
-    DataSourceTopicAssociationError,
     Priority,
-    SafeDataSourceSummary,
     SemanticSearchJob,
-    TopicLifecycleStatus,
 )
 from .models import SemanticSearchConfig
 from .domain.repositories import (
@@ -57,11 +49,6 @@ from .storage.repositories import (
     SQLiteAnalysisRepository,
 )
 from .storage.postgres_connection import check_postgres_ready
-from .domain.repositories import IntelligenceRepository
-
-if TYPE_CHECKING:
-    from .intelligence.topic_prompts import TopicPromptWorkflowService
-    from .intelligence.topic_findings import TopicFindingMergeService
 
 logger = logging.getLogger(__name__)
 security = HTTPBearer()
@@ -89,10 +76,7 @@ class AppState:
             max_workers=1,
             thread_name_prefix="api-search",
         )
-        self.merge_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="api-merge")
-        self.merge_jobs: Dict = {}
         self.telegram_uses_webhook = False
-        self.intelligence_repository: Optional[IntelligenceRepository] = None
 
     def cleanup(self):
         """Cleanup resources on shutdown."""
@@ -117,15 +101,12 @@ class AppState:
             self.analyze_executor.shutdown(wait=False)
         if self.semantic_search_executor:
             self.semantic_search_executor.shutdown(wait=False)
-        if self.merge_executor:
-            self.merge_executor.shutdown(wait=False)
 
         # Clear references
         self.controller = None
         self.analysis_repository = None
         self.semantic_search_repository = None
         self.datasource_repository = None
-        self.intelligence_repository = None
 
 
 # ── Request/Response Models ────────────────────────────────────────────
@@ -362,210 +343,44 @@ class DataSourceListResponse(BaseModel):
     datasources: list[DataSourceResponseItem]
 
 
-class IntelligenceTopicItemResponse(BaseModel):
-    id: str
-    name: str
-    finding_count: int = 0
-    updated_at: Optional[str] = None
 
 
-class IntelligenceTopicListResponse(BaseModel):
-    items: list[IntelligenceTopicItemResponse]
-    total: int
-    page: int
-    page_size: int
 
 
-class TopicCreateDraftRequest(BaseModel):
-    theme: str = Field(..., min_length=1, max_length=500)
-    source_context: Optional[Dict[str, Any]] = Field(default=None)
-    datasource_ids: Optional[List[str]] = Field(default=None)
 
 
-class TopicReviseRequest(BaseModel):
-    feedback: str = Field(..., min_length=1, max_length=5000)
 
 
-class TopicManualReplaceRequest(BaseModel):
-    prompt_text: str = Field(..., min_length=1, max_length=50000)
 
 
-class TopicConfirmRequest(BaseModel):
-    prompt_version_id: str = Field(..., min_length=1)
-    activation_notes: Optional[str] = Field(default=None, max_length=2000)
 
 
-class TopicEditActiveRequest(BaseModel):
-    new_prompt_text: str = Field(..., min_length=1, max_length=50000)
 
 
-class TopicPromptVersionResponse(BaseModel):
-    id: str
-    intelligence_topic_id: str
-    prompt_version: str
-    prompt_text: str
-    schema_version: str
-    status: str
-    created_by: Optional[str] = None
-    activated_by: Optional[str] = None
-    activation_notes: Optional[str] = None
-    created_at: Optional[str] = None
-    activated_at: Optional[str] = None
-    archived_at: Optional[str] = None
-    updated_at: Optional[str] = None
-    audit_history: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class TopicFindingResponse(BaseModel):
-    id: str
-    intelligence_topic_id: str
-    prompt_version_id: str
-    finding_payload: Dict[str, Any]
-    confidence: float = 0.0
-    citations: List[Dict[str, Any]] = Field(default_factory=list)
-    source_finding_ids: List[str] = Field(default_factory=list)
-    status: str
-    found_at: Optional[str] = None
-    created_at: Optional[str] = None
-    updated_at: Optional[str] = None
 
 
-class TopicDetailResponse(BaseModel):
-    topic: Dict[str, Any]
-    merge_available: bool = False
 
 
-class TopicFindingsListResponse(BaseModel):
-    findings: List[TopicFindingResponse] = Field(default_factory=list)
-    total: int = 0
-    page: int = 1
-    page_size: int = 10
 
 
-class TopicPromptsResponse(BaseModel):
-    current_prompt: Optional[TopicPromptVersionResponse] = None
-    prompt_versions: List[TopicPromptVersionResponse] = Field(default_factory=list)
 
 
-class TopicLifecycleActionResponse(BaseModel):
-    success: bool
-    topic_id: str
-    lifecycle_status: str
-    updated_at: Optional[str] = None
 
 
-class TopicMergeResponse(BaseModel):
-    success: bool
-    topic_id: str
-    topic_name: str
-    source_findings_count: int
-    merged_findings_count: int
-    source_citations_count: int
-    merged_citations_count: int
-    removed_citations_count: int
-    summary: str
-    change_summary: Dict[str, Any] = Field(default_factory=dict)
 
 
-class TopicMergeAcceptedResponse(BaseModel):
-    success: bool
-    job_id: str
-    topic_id: str
-    status: str
-    status_url: str
-    result_url: str
 
 
-class TopicMergeJobStatusResponse(BaseModel):
-    success: bool
-    job_id: str
-    topic_id: str
-    status: str
-    created_at: str
-    started_at: Optional[str] = None
-    completed_at: Optional[str] = None
-    error: Optional[str] = None
-    result_available: bool = False
 
 
-class TopicMergeJobResultResponse(BaseModel):
-    success: bool
-    job_id: str
-    topic_id: str
-    status: str
-    topic_name: str = ""
-    source_findings_count: int = 0
-    merged_findings_count: int = 0
-    source_citations_count: int = 0
-    merged_citations_count: int = 0
-    removed_citations_count: int = 0
-    summary: str = ""
-    change_summary: Dict[str, Any] = Field(default_factory=dict)
-    error: Optional[str] = None
 
 
-class TopicMergeJobRecord(BaseModel):
-    job_id: str
-    topic_id: str
-    status: str  # queued, running, completed, failed
-    created_at: str
-    started_at: Optional[str] = None
-    completed_at: Optional[str] = None
-    result: Optional[TopicMergeResponse] = None
-    error: Optional[str] = None
-
-    def to_status_response(self) -> TopicMergeJobStatusResponse:
-        return TopicMergeJobStatusResponse(
-            success=self.status == "completed",
-            job_id=self.job_id,
-            topic_id=self.topic_id,
-            status=self.status,
-            created_at=self.created_at,
-            started_at=self.started_at,
-            completed_at=self.completed_at,
-            error=self.error,
-            result_available=self.status in {"completed", "failed"},
-        )
-
-    def to_result_response(self) -> TopicMergeJobResultResponse:
-        if self.status != "completed" or self.result is None:
-            return TopicMergeJobResultResponse(
-                success=False,
-                job_id=self.job_id,
-                topic_id=self.topic_id,
-                status=self.status,
-                error=self.error or "Result not available",
-            )
-        r = self.result
-        return TopicMergeJobResultResponse(
-            success=True,
-            job_id=self.job_id,
-            topic_id=self.topic_id,
-            status=self.status,
-            topic_name=r.topic_name,
-            source_findings_count=r.source_findings_count,
-            merged_findings_count=r.merged_findings_count,
-            source_citations_count=r.source_citations_count,
-            merged_citations_count=r.merged_citations_count,
-            removed_citations_count=r.removed_citations_count,
-            summary=r.summary,
-            change_summary=r.change_summary,
-        )
 
 
-class TopicDatasourceSetRequest(BaseModel):
-    """Request body for atomic replacement of topic datasource associations."""
-
-    datasource_ids: List[str] = Field(default_factory=list)
 
 
-class SafeDataSourceSummaryResponse(BaseModel):
-    """Safe datasource summary — excludes config_payload entirely."""
-
-    id: str
-    source_type: str
-    name: str
-    tags: List[str] = Field(default_factory=list)
 
 
 # ── Helper Functions ───────────────────────────────────────────────────
@@ -575,13 +390,6 @@ def _datetime_to_iso(value: Optional[datetime]) -> Optional[str]:
     return value.isoformat() if value is not None else None
 
 
-def _topic_to_dict(topic: Any) -> Dict[str, Any]:
-    return {
-        "id": str(getattr(topic, "id", "")),
-        "name": str(getattr(topic, "name", "")),
-        "is_active": getattr(topic, "lifecycle_status", "active") == "active",
-        "updated_at": _datetime_to_iso(getattr(topic, "updated_at", None)),
-    }
 
 
 def _as_naive_utc(value: Optional[datetime]) -> Optional[datetime]:
@@ -592,95 +400,10 @@ def _as_naive_utc(value: Optional[datetime]) -> Optional[datetime]:
     return value.astimezone(timezone.utc).replace(tzinfo=None)
 
 
-def _build_source_display(raw_item: Any) -> str:
-    """Build a human-readable source display string from a RawIntelligenceItem."""
-    source_type = getattr(raw_item, "source_type", "") or ""
-    source_url = getattr(raw_item, "source_url", "") or ""
-    chat_id = getattr(raw_item, "chat_id", "") or ""
-    thread_id = getattr(raw_item, "thread_id", "") or ""
-    topic_id = getattr(raw_item, "topic_id", "") or ""
-
-    if source_type == "telegram_group":
-        base = "Telegram群组"
-        if chat_id:
-            base += f"({chat_id})"
-        if thread_id:
-            base += f" [thread:{thread_id}]"
-        return base
-
-    if source_type == "v2ex":
-        base = "V2EX帖子"
-        if topic_id:
-            base += f"(#{topic_id})"
-        return base
-
-    if source_url:
-        from urllib.parse import urlparse
-
-        try:
-            parsed = urlparse(source_url)
-            domain = parsed.netloc or source_url
-            return f"{source_type} ({domain})"
-        except Exception:
-            return f"{source_type} ({source_url})"
-
-    return source_type or "未知"
 
 
-def _build_source_url_from_raw_item(item: Any) -> Optional[str]:
-    source_url = str(getattr(item, "source_url", "") or "").strip()
-    source_type = str(getattr(item, "source_type", "") or "").strip()
-    external_id = str(getattr(item, "external_id", "") or "").strip()
-    chat_id = str(getattr(item, "chat_id", "") or "").strip()
-    source_id = str(getattr(item, "source_id", "") or "").strip()
-
-    if source_url:
-        if source_type == "telegram_group" and external_id:
-            try:
-                parsed = urlparse(source_url)
-                host = (parsed.netloc or "").lower()
-                if host in {"t.me", "telegram.me", "www.t.me", "www.telegram.me"}:
-                    parts = [p for p in parsed.path.split("/") if p]
-                    if parts:
-                        if parts[0] == "c":
-                            if len(parts) >= 3:
-                                return source_url
-                            if len(parts) == 2 and parts[1].isdigit():
-                                return f"https://t.me/c/{parts[1]}/{external_id}"
-                            return None
-                        username = parts[0].lstrip("@")
-                        if len(parts) >= 2 and parts[1].isdigit():
-                            return source_url
-                        return f"https://t.me/{username}/{external_id}"
-            except Exception:
-                pass
-        try:
-            parsed = urlparse(source_url)
-            if parsed.scheme in {"http", "https"} and parsed.netloc:
-                return source_url
-        except Exception:
-            pass
-
-    if source_type == "telegram_group" and external_id:
-        target_id = chat_id or source_id
-        if target_id:
-            if target_id.startswith("@"):
-                username = target_id[1:]
-                if 5 <= len(username) <= 32 and all(c.isalnum() or c == "_" for c in username):
-                    return f"https://t.me/{username}/{external_id}"
-            elif target_id.startswith("-100") and target_id[4:].isdigit():
-                return f"https://t.me/c/{target_id[4:]}/{external_id}"
-            elif 5 <= len(target_id) <= 32 and all(c.isalnum() or c == "_" for c in target_id):
-                return f"https://t.me/{target_id}/{external_id}"
-
-    return source_url if source_url else None
 
 
-def _is_expired(expires_at: Optional[datetime], now: Optional[datetime] = None) -> bool:
-    normalized_expires_at = _as_naive_utc(expires_at)
-    if normalized_expires_at is None:
-        return False
-    return normalized_expires_at < (now or datetime.utcnow())
 
 
 def _get_app_state(request: Request) -> AppState:
@@ -735,20 +458,6 @@ def _get_datasource_repository(request: Request) -> DataSourceRepository:
     raise HTTPException(status_code=503, detail="System not initialized")
 
 
-def _get_intelligence_repository(request: Request) -> IntelligenceRepository:
-    """Get intelligence repository from app state or controller."""
-    state = _get_app_state(request)
-
-    if state.intelligence_repository is not None:
-        return state.intelligence_repository
-
-    controller = _get_controller(request)
-    intelligence_repository = getattr(controller, "intelligence_repository", None)
-    if intelligence_repository is not None:
-        state.intelligence_repository = cast(IntelligenceRepository, intelligence_repository)
-        return state.intelligence_repository
-
-    raise HTTPException(status_code=503, detail="Intelligence repository not initialized")
 
 
 def _ensure_semantic_search_http_supported(controller: MainController) -> None:
@@ -821,106 +530,12 @@ def _job_urls(job_id: str) -> tuple[str, str]:
     return (f"/analyze/{job_id}", f"/analyze/{job_id}/result")
 
 
-def _merge_job_urls(topic_id: str, job_id: str) -> tuple[str, str]:
-    return (
-        f"/intelligence/topics/{topic_id}/merge/{job_id}",
-        f"/intelligence/topics/{topic_id}/merge/{job_id}/result",
-    )
 
 
-def _run_merge_job(job_id: str, state: AppState) -> None:
-    """Run topic merge job in background thread."""
-    from .intelligence.topic_findings import MergePreviewError
-
-    job = state.merge_jobs.get(job_id)
-    if job is None:
-        logger.error(f"Merge job {job_id} not found in store")
-        return
-
-    controller = state.controller
-    repository = state.intelligence_repository
-    if controller is None or repository is None:
-        job.status = "failed"
-        job.error = "System not initialized"
-        job.completed_at = _utcnow_iso()
-        return
-
-    job.status = "running"
-    job.started_at = _utcnow_iso()
-
-    try:
-        merge_service = _get_topic_finding_merge_service(controller, repository)
-
-        active_prompt = repository.get_active_topic_prompt(job.topic_id)
-        if active_prompt is None:
-            raise MergePreviewError("No active prompt found. Confirm the topic first.")
-
-        merge_result = asyncio.run(
-            merge_service.merge_topic(
-                topic_id=job.topic_id,
-                prompt_version_id=active_prompt.id,
-                operator="api",
-            )
-        )
-
-        merged = merge_result.primary_finding
-        payload = merged.finding_payload if isinstance(merged.finding_payload, dict) else {}
-        topic_name = str(payload.get("topic_name", job.topic_id))
-        summary = str(
-            payload.get("summary") or payload.get("merge_summary") or ""
-        )[:500]
-
-        job.result = TopicMergeResponse(
-            success=True,
-            topic_id=job.topic_id,
-            topic_name=topic_name,
-            source_findings_count=merge_result.source_findings_count,
-            merged_findings_count=merge_result.merged_findings_count,
-            source_citations_count=merge_result.source_citations_count,
-            merged_citations_count=merge_result.merged_citations_count,
-            removed_citations_count=merge_result.removed_citations_count,
-            summary=summary,
-            change_summary=merge_result.change_summary,
-        )
-        job.status = "completed"
-    except MergePreviewError as exc:
-        job.status = "failed"
-        job.error = str(exc)
-        logger.warning(f"Merge job {job_id} failed: {exc}")
-    except Exception as exc:
-        job.status = "failed"
-        job.error = str(exc)
-        logger.error(f"Merge job {job_id} failed: {exc}", exc_info=True)
-    finally:
-        job.completed_at = _utcnow_iso()
 
 
-def _map_topic_datasource_error(exc: ValueError) -> HTTPException:
-    """Map ValueError from topic-datasource repo methods to HTTP status codes.
-
-    - "unknown topic"      → 404
-    - "unknown datasource" → 404
-    - "not intelligence"   → 400
-    - everything else      → 400
-    """
-    msg = str(exc)
-    if "unknown topic" in msg.lower():
-        return HTTPException(status_code=404, detail=msg)
-    if "unknown datasource" in msg.lower():
-        return HTTPException(status_code=404, detail=msg)
-    if "not intelligence" in msg.lower() or "not intelligence-purpose" in msg.lower():
-        return HTTPException(status_code=400, detail=msg)
-    return HTTPException(status_code=400, detail=msg)
 
 
-def _summary_to_response(s: SafeDataSourceSummary) -> SafeDataSourceSummaryResponse:
-    """Convert SafeDataSourceSummary to pydantic response model."""
-    return SafeDataSourceSummaryResponse(
-        id=s.id,
-        source_type=s.source_type,
-        name=s.name,
-        tags=s.tags,
-    )
 
 
 def _semantic_search_job_urls(job_id: str) -> tuple[str, str]:
@@ -1073,82 +688,14 @@ def _build_semantic_search_service(controller: MainController) -> SemanticSearch
     )
 
 
-def _get_topic_prompt_workflow_service(
-    controller: MainController,
-    repository: IntelligenceRepository,
-) -> "TopicPromptWorkflowService":
-    from .intelligence.service_factory import get_topic_prompt_workflow_service
-
-    return get_topic_prompt_workflow_service(controller, repository)
 
 
-def _get_topic_finding_merge_service(
-    controller: MainController,
-    repository: IntelligenceRepository,
-) -> "TopicFindingMergeService":
-    from .intelligence.service_factory import get_topic_finding_merge_service
-
-    return get_topic_finding_merge_service(controller, repository)
 
 
-def _prompt_to_response(prompt: Any) -> TopicPromptVersionResponse:
-    return TopicPromptVersionResponse(
-        id=str(getattr(prompt, "id", "")),
-        intelligence_topic_id=str(getattr(prompt, "intelligence_topic_id", "")),
-        prompt_version=str(getattr(prompt, "prompt_version", "")),
-        prompt_text=str(getattr(prompt, "prompt_text", "")),
-        schema_version=str(getattr(prompt, "schema_version", "")),
-        status=str(getattr(prompt, "status", "draft")),
-        created_by=getattr(prompt, "created_by", None),
-        activated_by=getattr(prompt, "activated_by", None),
-        activation_notes=getattr(prompt, "activation_notes", None),
-        created_at=_datetime_to_iso(getattr(prompt, "created_at", None)),
-        activated_at=_datetime_to_iso(getattr(prompt, "activated_at", None)),
-        archived_at=_datetime_to_iso(getattr(prompt, "archived_at", None)),
-        updated_at=_datetime_to_iso(getattr(prompt, "updated_at", None)),
-        audit_history=list(getattr(prompt, "audit_history", []) or []),
-    )
 
 
-def _finding_to_response(
-    finding: Any, raw_item_url_map: Optional[dict[str, str]] = None
-) -> TopicFindingResponse:
-    citations = list(getattr(finding, "citations", []) or [])
-    url_map = raw_item_url_map or {}
-    enriched: list[dict[str, Any]] = []
-    for citation in citations:
-        cit = dict(citation) if isinstance(citation, dict) else {}
-        raw_id = cit.get("message_id", "")
-        cit["source_url"] = url_map.get(str(raw_id), "")
-        enriched.append(cit)
-    return TopicFindingResponse(
-        id=str(getattr(finding, "id", "")),
-        intelligence_topic_id=str(getattr(finding, "intelligence_topic_id", "")),
-        prompt_version_id=str(getattr(finding, "prompt_version_id", "")),
-        finding_payload=dict(getattr(finding, "finding_payload", {}) or {}),
-        confidence=float(getattr(finding, "confidence", 0.0)),
-        citations=enriched,
-        source_finding_ids=list(getattr(finding, "source_finding_ids", []) or []),
-        status=str(getattr(finding, "status", "active")),
-        found_at=_datetime_to_iso(getattr(finding, "found_at", None)),
-        created_at=_datetime_to_iso(getattr(finding, "created_at", None)),
-        updated_at=_datetime_to_iso(getattr(finding, "updated_at", None)),
-    )
 
 
-def _parse_window_param(window_str: Optional[str]) -> Optional[datetime]:
-    """Parse a window parameter like "7d", "24h", "30d" into a datetime cutoff."""
-    if not window_str or not str(window_str).strip():
-        return None
-    value = str(window_str).strip().lower()
-    match = re.match(r"^(\d+)([dh])$", value)
-    if not match:
-        return None
-    num = int(match.group(1))
-    unit = match.group(2)
-    if unit == "h":
-        return datetime.now(timezone.utc) - timedelta(hours=num)
-    return datetime.now(timezone.utc) - timedelta(days=num)
 
 
 def _run_analyze_job(job_id: str, state: AppState) -> None:
@@ -1367,7 +914,7 @@ def _to_datasource_response_item(datasource: DataSource) -> DataSourceResponseIt
     return DataSourceResponseItem(
         id=str(getattr(datasource, "id", "")),
         name=str(getattr(datasource, "name", "")),
-        purpose=str(getattr(datasource, "purpose", DataSourcePurpose.INTELLIGENCE.value)),
+        purpose=str(getattr(datasource, "purpose", DataSourcePurpose.NEWS.value)),
         source_type=str(getattr(datasource, "source_type", "")),
         tags=list(getattr(datasource, "tags", []) or []),
         config_summary=_build_datasource_config_summary(datasource),
@@ -1656,7 +1203,7 @@ def register_news_routes(app: FastAPI) -> None:
         repository = _get_datasource_repository(req)
         if purpose is not None and purpose not in {item.value for item in DataSourcePurpose}:
             raise HTTPException(
-                status_code=422, detail="purpose must be one of: news, intelligence"
+                status_code=422, detail="purpose must be news"
             )
         try:
             datasource_items = repository.list(purpose=purpose, source_type=source_type)
@@ -1700,11 +1247,6 @@ def register_news_routes(app: FastAPI) -> None:
             deleted = repository.delete(datasource_id)
         except DataSourceInUseError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
-        except DataSourceTopicAssociationError as exc:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Datasource is associated with {exc.topic_count} topic(s)",
-            )
         except Exception as exc:
             logger.error(f"Failed to delete datasource {datasource_id}: {exc}")
             raise HTTPException(status_code=500, detail=str(exc))
@@ -1715,462 +1257,6 @@ def register_news_routes(app: FastAPI) -> None:
         return Response(status_code=204)
 
 
-# ── Route Registration: Intelligence Domain ────────────────────────────
-
-
-def register_intelligence_routes(app: FastAPI) -> None:
-    """Register intelligence domain routes: /intelligence/*."""
-
-    @app.post("/intelligence/topics", response_model=TopicPromptVersionResponse, status_code=201)
-    async def create_topic_draft(
-        request_body: TopicCreateDraftRequest,
-        req: Request,
-        _: Annotated[str, Depends(verify_api_key)],
-    ):
-        """Create a new intelligence topic with an LLM-generated draft prompt."""
-        controller = _get_controller(req)
-        repository = _get_intelligence_repository(req)
-        service = _get_topic_prompt_workflow_service(controller, repository)
-        datasource_ids = request_body.datasource_ids
-        if datasource_ids:
-            validator = getattr(repository, "_validate_datasource_ids_for_topic", None)
-            if callable(validator):
-                try:
-                    validator(sorted(set(datasource_ids)))
-                except ValueError as exc:
-                    raise _map_topic_datasource_error(exc)
-
-        try:
-            prompt = service.create_draft_topic(
-                theme=request_body.theme,
-                source_context=request_body.source_context,
-                created_by="api",
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        except RuntimeError as exc:
-            raise HTTPException(status_code=503, detail=str(exc))
-        except Exception as exc:
-            logger.error(f"Failed to create topic draft: {exc}")
-            raise HTTPException(status_code=500, detail=str(exc))
-
-        topic_id = prompt.intelligence_topic_id
-        if datasource_ids:
-            try:
-                repository.add_topic_datasources(topic_id, datasource_ids)
-            except ValueError as exc:
-                raise _map_topic_datasource_error(exc)
-
-        return _prompt_to_response(prompt)
-
-    @app.post(
-        "/intelligence/topics/{topic_id}/revise",
-        response_model=TopicPromptVersionResponse,
-    )
-    async def revise_topic_prompt(
-        topic_id: str,
-        request_body: TopicReviseRequest,
-        req: Request,
-        _: Annotated[str, Depends(verify_api_key)],
-    ):
-        """Revise the most recent prompt for a topic using LLM and user feedback."""
-        controller = _get_controller(req)
-        repository = _get_intelligence_repository(req)
-        service = _get_topic_prompt_workflow_service(controller, repository)
-
-        try:
-            prompt = service.revise_prompt(
-                topic_id=topic_id,
-                feedback=request_body.feedback,
-                activated_by="api",
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        except RuntimeError as exc:
-            raise HTTPException(status_code=503, detail=str(exc))
-        except Exception as exc:
-            logger.error(f"Failed to revise prompt: {exc}")
-            raise HTTPException(status_code=500, detail=str(exc))
-
-        return _prompt_to_response(prompt)
-
-    @app.put(
-        "/intelligence/topics/{topic_id}/prompt",
-        response_model=TopicPromptVersionResponse,
-    )
-    async def set_topic_prompt(
-        topic_id: str,
-        request_body: TopicManualReplaceRequest,
-        req: Request,
-        _: Annotated[str, Depends(verify_api_key)],
-    ):
-        """Replace or edit the active prompt (context-aware: edits active if it exists)."""
-        controller = _get_controller(req)
-        repository = _get_intelligence_repository(req)
-        service = _get_topic_prompt_workflow_service(controller, repository)
-
-        try:
-            active = repository.get_active_topic_prompt(topic_id)
-            if active is not None:
-                prompt = service.edit_active_prompt(
-                    topic_id=topic_id,
-                    new_prompt_text=request_body.prompt_text,
-                    created_by="api",
-                )
-            else:
-                prompt = service.replace_prompt_manual(
-                    topic_id=topic_id,
-                    prompt_text=request_body.prompt_text,
-                    created_by="api",
-                )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        except Exception as exc:
-            logger.error(f"Failed to set prompt: {exc}")
-            raise HTTPException(status_code=500, detail=str(exc))
-
-        return _prompt_to_response(prompt)
-
-    @app.post(
-        "/intelligence/topics/{topic_id}/confirm",
-        response_model=TopicPromptVersionResponse,
-    )
-    async def confirm_topic_prompt(
-        topic_id: str,
-        request_body: TopicConfirmRequest,
-        req: Request,
-        _: Annotated[str, Depends(verify_api_key)],
-    ):
-        """Confirm a draft prompt version, activating it for the topic."""
-        controller = _get_controller(req)
-        repository = _get_intelligence_repository(req)
-        service = _get_topic_prompt_workflow_service(controller, repository)
-
-        try:
-            prompt = service.confirm_prompt(
-                topic_id=topic_id,
-                prompt_version_id=request_body.prompt_version_id,
-                activated_by="api",
-                activation_notes=request_body.activation_notes,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        except Exception as exc:
-            logger.error(f"Failed to confirm prompt: {exc}")
-            raise HTTPException(status_code=500, detail=str(exc))
-
-        return _prompt_to_response(prompt)
-
-    @app.post(
-        "/intelligence/topics/{topic_id}/archive",
-        response_model=TopicLifecycleActionResponse,
-    )
-    async def archive_topic(
-        topic_id: str,
-        req: Request,
-        _: Annotated[str, Depends(verify_api_key)],
-    ):
-        """Archive a topic, removing it from active research."""
-        repository = _get_intelligence_repository(req)
-        topic = repository.get_topic_by_id(topic_id)
-        if topic is None:
-            raise HTTPException(status_code=404, detail="Topic not found")
-
-        topic.lifecycle_status = TopicLifecycleStatus.ARCHIVED.value
-        topic.updated_at = datetime.now(timezone.utc)
-        repository.save_topic(topic)
-
-        return TopicLifecycleActionResponse(
-            success=True,
-            topic_id=topic_id,
-            lifecycle_status=topic.lifecycle_status,
-            updated_at=_datetime_to_iso(topic.updated_at),
-        )
-
-    @app.post(
-        "/intelligence/topics/{topic_id}/merge",
-        response_model=TopicMergeAcceptedResponse,
-        status_code=202,
-    )
-    async def merge_topic_async(
-        topic_id: str,
-        response: Response,
-        req: Request,
-        _: Annotated[str, Depends(verify_api_key)],
-    ):
-        """Start an async merge job for active topic findings. Poll status for result."""
-        repository = _get_intelligence_repository(req)
-        state = _get_app_state(req)
-
-        topic = repository.get_topic_by_id(topic_id)
-        if topic is None:
-            raise HTTPException(status_code=404, detail="Topic not found")
-
-        active_prompt = repository.get_active_topic_prompt(topic_id)
-        if active_prompt is None:
-            raise HTTPException(
-                status_code=400, detail="No active prompt found. Confirm the topic first."
-            )
-
-        job_id = f"merge_job_{uuid.uuid4().hex}"
-        job = TopicMergeJobRecord(
-            job_id=job_id,
-            topic_id=topic_id,
-            status="queued",
-            created_at=_utcnow_iso(),
-        )
-        state.merge_jobs[job_id] = job
-
-        status_url, result_url = _merge_job_urls(topic_id, job_id)
-        response.headers["Location"] = status_url
-        response.headers["Retry-After"] = "5"
-
-        _ = state.merge_executor.submit(_run_merge_job, job_id, state)
-
-        return TopicMergeAcceptedResponse(
-            success=True,
-            job_id=job_id,
-            topic_id=topic_id,
-            status="queued",
-            status_url=status_url,
-            result_url=result_url,
-        )
-
-    @app.get(
-        "/intelligence/topics/{topic_id}/merge/{job_id}",
-        response_model=TopicMergeJobStatusResponse,
-    )
-    async def get_merge_job_status(
-        topic_id: str,
-        job_id: str,
-        req: Request,
-        _: Annotated[str, Depends(verify_api_key)],
-    ):
-        """Get merge job status."""
-        state = _get_app_state(req)
-        job = state.merge_jobs.get(job_id)
-        if job is None:
-            raise HTTPException(status_code=404, detail="Merge job not found")
-        if job.topic_id != topic_id:
-            raise HTTPException(status_code=404, detail="Merge job not found for this topic")
-        return job.to_status_response()
-
-    @app.get(
-        "/intelligence/topics/{topic_id}/merge/{job_id}/result",
-        response_model=TopicMergeJobResultResponse,
-    )
-    async def get_merge_job_result(
-        topic_id: str,
-        job_id: str,
-        req: Request,
-        _: Annotated[str, Depends(verify_api_key)],
-    ):
-        """Get merge job result. Returns the current job state; status indicates completion."""
-        state = _get_app_state(req)
-        job = state.merge_jobs.get(job_id)
-        if job is None:
-            raise HTTPException(status_code=404, detail="Merge job not found")
-        if job.topic_id != topic_id:
-            raise HTTPException(status_code=404, detail="Merge job not found for this topic")
-        return job.to_result_response()
-
-    @app.get("/intelligence/topics", response_model=IntelligenceTopicListResponse)
-    async def list_intelligence_topics(
-        req: Request,
-        _: Annotated[str, Depends(verify_api_key)],
-        active_only: bool = True,
-        page: int = 1,
-        page_size: int = 20,
-    ):
-        repository = _get_intelligence_repository(req)
-        topics = repository.list_topics(
-            lifecycle_status='active' if active_only else None,
-            limit=max(1, page_size),
-            offset=max(0, page - 1) * max(1, page_size),
-        )
-        total = repository.count_topics(lifecycle_status='active' if active_only else None)
-        items = []
-        for topic in topics:
-            findings = repository.list_topic_findings(topic.id) or []
-            finding_count = len(findings)
-            items.append(
-                IntelligenceTopicItemResponse(
-                    id=topic.id,
-                    name=topic.name,
-                    finding_count=finding_count,
-                    updated_at=_datetime_to_iso(topic.updated_at),
-                )
-            )
-        return IntelligenceTopicListResponse(
-            items=items,
-            total=total,
-            page=page,
-            page_size=page_size,
-        )
-
-    @app.get("/intelligence/topics/{topic_id}", response_model=TopicDetailResponse)
-    async def get_intelligence_topic_detail(
-        topic_id: str,
-        req: Request,
-        _: Annotated[str, Depends(verify_api_key)],
-    ):
-        """Return topic metadata and merge availability."""
-        repository = _get_intelligence_repository(req)
-        topic = repository.get_topic_by_id(topic_id)
-        if topic is None:
-            raise HTTPException(status_code=404, detail="Topic not found")
-
-        previews = repository.list_merge_previews(topic_id, state="pending", limit=1)
-        merge_available = len(previews) > 0
-
-        return TopicDetailResponse(
-            topic=_topic_to_dict(topic),
-            merge_available=merge_available,
-        )
-
-    @app.get(
-        "/intelligence/topics/{topic_id}/findings",
-        response_model=TopicFindingsListResponse,
-    )
-    async def get_topic_findings(
-        topic_id: str,
-        req: Request,
-        _: Annotated[str, Depends(verify_api_key)],
-        page: int = 1,
-        page_size: int = 10,
-    ):
-        """Return paginated active findings with enriched source URLs."""
-        repository = _get_intelligence_repository(req)
-        topic = repository.get_topic_by_id(topic_id)
-        if topic is None:
-            raise HTTPException(status_code=404, detail="Topic not found")
-
-        offset = max(0, page - 1) * max(1, page_size)
-        active_findings = repository.list_topic_findings(
-            topic_id, status="active", limit=page_size, offset=offset
-        )
-        total = 0
-        if hasattr(repository, "count_topic_findings"):
-            total = repository.count_topic_findings(topic_id, status="active")
-
-        raw_item_ids: set[str] = set()
-        for finding in active_findings:
-            for rid in (getattr(finding, "source_raw_item_ids", []) or []):
-                raw_item_ids.add(str(rid))
-
-        raw_item_url_map: dict[str, str] = {}
-        if raw_item_ids and hasattr(repository, "get_raw_items_by_ids"):
-            raw_items = repository.get_raw_items_by_ids(list(raw_item_ids))
-            for item in raw_items:
-                url = _build_source_url_from_raw_item(item)
-                if url:
-                    raw_item_url_map[str(item.id)] = url
-
-        return TopicFindingsListResponse(
-            findings=[_finding_to_response(f, raw_item_url_map) for f in active_findings],
-            total=total,
-            page=page,
-            page_size=page_size,
-        )
-
-    @app.get(
-        "/intelligence/topics/{topic_id}/prompts",
-        response_model=TopicPromptsResponse,
-    )
-    async def get_topic_prompts(
-        topic_id: str,
-        req: Request,
-        _: Annotated[str, Depends(verify_api_key)],
-    ):
-        """Return prompt versions and current active prompt."""
-        repository = _get_intelligence_repository(req)
-        topic = repository.get_topic_by_id(topic_id)
-        if topic is None:
-            raise HTTPException(status_code=404, detail="Topic not found")
-
-        prompt_versions = repository.list_topic_prompts(topic_id, limit=50, offset=0)
-        current_prompt = repository.get_active_topic_prompt(topic_id)
-
-        return TopicPromptsResponse(
-            prompt_versions=[_prompt_to_response(p) for p in prompt_versions],
-            current_prompt=_prompt_to_response(current_prompt) if current_prompt else None,
-        )
-
-    # ── Topic-Datasource Association Routes ──────────────────────────────
-
-    @app.get(
-        "/intelligence/topics/{topic_id}/datasources",
-        response_model=List[SafeDataSourceSummaryResponse],
-    )
-    async def get_topic_datasources(
-        topic_id: str,
-        req: Request,
-        _: Annotated[str, Depends(verify_api_key)],
-    ):
-        """Return safe datasource summaries associated with a topic."""
-        repository = _get_intelligence_repository(req)
-        try:
-            summaries = repository.get_topic_datasources(topic_id)
-        except ValueError as exc:
-            raise _map_topic_datasource_error(exc)
-        return [_summary_to_response(s) for s in summaries]
-
-    @app.put(
-        "/intelligence/topics/{topic_id}/datasources",
-        response_model=List[SafeDataSourceSummaryResponse],
-    )
-    async def set_topic_datasources(
-        topic_id: str,
-        request_body: TopicDatasourceSetRequest,
-        req: Request,
-        _: Annotated[str, Depends(verify_api_key)],
-    ):
-        """Atomically replace all datasource associations for a topic."""
-        repository = _get_intelligence_repository(req)
-        try:
-            repository.set_topic_datasources(topic_id, request_body.datasource_ids)
-            summaries = repository.get_topic_datasources(topic_id)
-        except ValueError as exc:
-            raise _map_topic_datasource_error(exc)
-        return [_summary_to_response(s) for s in summaries]
-
-    @app.post(
-        "/intelligence/topics/{topic_id}/datasources/{datasource_id}",
-        response_model=List[SafeDataSourceSummaryResponse],
-    )
-    async def add_topic_datasource(
-        topic_id: str,
-        datasource_id: str,
-        req: Request,
-        _: Annotated[str, Depends(verify_api_key)],
-    ):
-        """Idempotently add a datasource association to a topic."""
-        repository = _get_intelligence_repository(req)
-        try:
-            repository.add_topic_datasources(topic_id, [datasource_id])
-            summaries = repository.get_topic_datasources(topic_id)
-        except ValueError as exc:
-            raise _map_topic_datasource_error(exc)
-        return [_summary_to_response(s) for s in summaries]
-
-    @app.delete(
-        "/intelligence/topics/{topic_id}/datasources/{datasource_id}",
-        response_model=List[SafeDataSourceSummaryResponse],
-    )
-    async def remove_topic_datasource(
-        topic_id: str,
-        datasource_id: str,
-        req: Request,
-        _: Annotated[str, Depends(verify_api_key)],
-    ):
-        """Idempotently remove a datasource association from a topic."""
-        repository = _get_intelligence_repository(req)
-        try:
-            repository.remove_topic_datasources(topic_id, [datasource_id])
-            summaries = repository.get_topic_datasources(topic_id)
-        except ValueError as exc:
-            raise _map_topic_datasource_error(exc)
-        return [_summary_to_response(s) for s in summaries]
 # ── Background webhook processing ────────────────────────────────────────
 
 
@@ -2365,14 +1451,6 @@ def create_api_server(
             if isinstance(repositories, dict):
                 app_state.semantic_search_repository = repositories.get("semantic_search")
 
-        app_state.intelligence_repository = getattr(controller, "intelligence_repository", None)
-        if app_state.intelligence_repository is None:
-            repositories = getattr(controller, "_repositories", None)
-            if isinstance(repositories, dict):
-                app_state.intelligence_repository = cast(
-                    IntelligenceRepository, repositories.get("intelligence")
-                )
-
         if enable_scheduler:
             controller.start_scheduler()
             logger.info("Scheduler started in API runtime")
@@ -2409,9 +1487,7 @@ def create_api_server(
 
     app = FastAPI(title="Crypto News Analyzer API", lifespan=lifespan)
 
-    # Register routes by domain
     register_news_routes(app)
-    register_intelligence_routes(app)
     register_infrastructure_routes(app)
 
     return app

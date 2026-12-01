@@ -4,58 +4,46 @@ Guidance for AI coding agents working on the Cryptocurrency News Analyzer projec
 
 ## Project Overview
 
-This is a **dual-domain monorepo** (`crypto_news_analyzer`). Two bounded systems coexist in one package, sharing PostgreSQL, LLM/embedding infrastructure, and FastAPI/Telegram surfaces:
+This is a news analysis package (`crypto_news_analyzer`). It crawls RSS, X, and REST sources, stores `ContentItem` records, and produces structured analysis reports.
 
-1. **News** — RSS/X/REST crawling, LLM analysis of ContentItem, structured reports
-2. **Intelligence** — Telegram/V2EX group/forum collection, topic-driven research over RawIntelligenceItem, AI prompt lifecycle (create/revise/confirm/research/merge/archive)
+Semantic search runs over `content_items` with pgvector HNSW.
 
-Shared: unified semantic search across both ContentItem and RawIntelligenceItem via pgvector HNSW.
-
-Current Phase 1 state:
+Current runtime:
 
 - `analysis-service` is the default/public runtime
-- `ingestion` runs BOTH news crawling AND intelligence collection/topic research
-- PostgreSQL + pgvector is the shared source of truth
-- Intelligence is topic-only: prompt/confirm/research/merge/archive lifecycle replaces legacy entry-based pipeline
+- `ingestion` crawls news sources and persists normalized content
+- PostgreSQL + pgvector is the source of truth
 - Legacy API server mode is deprecated and only kept as a compatibility alias to `analysis-service`
 
 Assigned production domain: `news.tradao.xyz`
 
 AI agents should read `docs/AI_ANALYZE_API_GUIDE.md` before using the HTTP analyze API. It documents the required `hours` parameter, Bearer auth, and the async `POST /analyze` -> poll -> result workflow.
 
-## Dual-Domain Architecture
+## Architecture
 
-This repo is a single package (NOT two repos or two services). The two domains share infrastructure but must be treated as distinct bounded contexts by AI agents.
+This repo is a single package. News crawling, datasource management, and news analysis share PostgreSQL, LLM/embedding infrastructure, and the FastAPI/Telegram surfaces.
 
-| Domain | News | Intelligence |
-|---|---|---|
-| Purpose | Crawl crypto news, produce structured analysis reports | Collect group/forum messages, drive topic research with AI |
-| Primary Data Models | ContentItem, AnalysisResult | RawIntelligenceItem, IntelligenceTopic, TopicPrompt, TopicFinding |
-| Source Types | rss, x, rest_api (DataSourcePurpose.NEWS) | telegram_group, v2ex (DataSourcePurpose.INTELLIGENCE) |
-| API Surfaces | /analyze, /semantic-search (unified, cross-domain), /datasources | /intelligence/* |
-| Telegram Commands | /news_analyze, /news_market, /semantic_search, /news_tokens, /datasource_* | /topic_* |
-| Primary Modules | analyzers/, reporters/, semantic_search/ | intelligence/ (pipeline, topic_research, prompts, findings) |
-| Shared Infrastructure | execution_coordinator.py, storage/, config/, models.py, domain/, utils/, PostgreSQL, pgvector, LLM/embedding providers | |
+| Concern | Surface |
+|---|---|
+| Purpose | Crawl crypto news and produce structured analysis reports |
+| Primary Data Models | ContentItem, AnalysisResult |
+| Source Types | rss, x, rest_api (`DataSourcePurpose.NEWS`) |
+| API Surfaces | /analyze, /semantic-search, /datasources |
+| Telegram Commands | /news_analyze, /news_market, /semantic_search, /news_tokens, /datasource_* |
+| Primary Modules | crawlers/, analyzers/, reporters/, semantic_search/ |
+| Shared Infrastructure | execution_coordinator.py, storage/, config/, models.py, domain/, utils/, PostgreSQL, pgvector, LLM/embedding providers |
 
 Runtime modes: `analysis-service`, `api-only`, `ingestion`, `embedding-backfill`. All modes share the same codebase and database.
 
 ## Agent Boundary Rules
 
-AI agents MUST observe the following rules when working on this codebase:
+1. **News commands analyze ContentItem records.** `/news_analyze`, `/news_market`, and `/news_tokens`, plus their HTTP equivalents, operate on crawled news and produce AnalysisResult and Markdown reports.
 
-1. **Never mix ContentItem with RawIntelligenceItem.** These live in different domains. ContentItem belongs to the News domain (crawled from RSS/X/REST). RawIntelligenceItem belongs to the Intelligence domain (collected from Telegram/V2EX). Do not pass one where the other is expected, and do not write code that couples them.
+2. **Semantic search reads `content_items`.** `/semantic_search` and `POST /semantic-search` return `UnifiedSemanticSearchHit` records with `source_domain` `news` and a news `source_breakdown`.
 
-2. **News commands are for ContentItem analysis.** The `/news_analyze`, `/news_market`, `/news_tokens` Telegram commands and their HTTP equivalents operate on ContentItem data. They produce AnalysisResult and Markdown reports.
+3. **`ingestion` crawls news sources.** `--mode ingestion` runs the news crawling loop.
 
-3. **Semantic search is unified across both domains.** `/semantic_search` retrieves from both `content_items` and `raw_intelligence_items` via UNION ALL, returning `UnifiedSemanticSearchHit` DTOs. The HTTP `/semantic-search` endpoint returns a `source_breakdown` with per-domain hit counts. Do NOT pass `RawIntelligenceItem` into News analyzers — the DTO is a shared contract, not a domain model mix. The domain boundary between ContentItem and RawIntelligenceItem remains in place for all analysis pipelines.
-
-4. **Intelligence commands are for topic research.** The `/topic_*` Telegram commands and `/intelligence/*` HTTP endpoints operate on RawIntelligenceItem, IntelligenceTopic, TopicPrompt, and TopicFinding. They drive a prompt lifecycle: create, revise, confirm, research, merge, archive.
-
-5. **The `ingestion` runtime mode runs BOTH domains.** When the system is started with `--mode ingestion`, it runs the news crawling loop AND the intelligence collection loop AND the daily topic research scheduler. These are parallel concerns, not alternatives.
-
-6. **Deprecated entry-based intelligence is compatibility-only.** EntryType, ExtractionObservation, and CanonicalIntelligenceEntry belong to the old entry extraction pipeline. These models remain in the codebase for backward compatibility with deprecated modules but are NOT wired into the active runtime. The active intelligence path is topic-only, managed through IntelligenceTopic, TopicPrompt, TopicFinding, and TopicResearchRun.
-
-7. **Do NOT recommend legacy API runtime names as primary runtime.** Use `analysis-service`, `api-only`, or `ingestion`.
+4. **Do NOT recommend legacy API runtime names as primary runtime.** Use `analysis-service`, `api-only`, or `ingestion`.
 
 ## Build/Lint/Test Commands
 
@@ -191,8 +179,6 @@ This skill provides curl commands for Railway GraphQL API debugging without CLI 
 
 The repository is split-service-first. Railway deploys two long-lived app services that share one PostgreSQL/pgvector database:
 
-**Intelligence is topic-only.** The legacy entry-based intelligence pipeline (slang/channel extraction, canonical entries, `/intel_*` commands) has been replaced by a topic-focused workflow. All intelligence now flows through the prompt/confirm/research/merge/archive lifecycle managed via `intelligence/` modules, with HTTP API and Telegram command surfaces reflecting only topic operations.
-
 - `crypto-news-analysis` -> `analysis-service`
 - `crypto-news-ingestion` -> `ingestion`
 
@@ -207,7 +193,6 @@ crypto_news_analyzer/
 ├── models.py                  # Shared data/config/result models
 ├── config/manager.py          # Env + config.jsonc loading and normalization
 ├── crawlers/                  # RSS, X/Twitter, and Bird-backed ingestion sources
-├── intelligence/              # Topic-only research pipeline (prompt workflow, scheduler, findings merge)
 ├── analyzers/                 # LLM analysis pipeline and structured outputs
 ├── storage/                   # Repository layer for SQLite/Postgres backends and ingestion state
 ├── reporters/                 # Telegram command/report delivery integrations
@@ -215,11 +200,10 @@ crypto_news_analyzer/
 ```
 
 ### Data Flow
-1. `ingestion` crawls RSS/X sources and persists normalized content into shared storage
-2. `ingestion` runs daily topic research: active topic prompts are sent to LLM with recent raw messages, producing topic findings
-3. `analysis-service` / `api-only` read persisted content by time window
-4. Analyzers produce structured analysis results and markdown output
-5. `analysis-service` can deliver results via Telegram or HTTP job result endpoints
+1. `ingestion` crawls RSS/X/REST sources and persists normalized content
+2. `analysis-service` / `api-only` read persisted content by time window
+3. Analyzers produce structured analysis results and markdown output
+4. `analysis-service` can deliver results via Telegram or HTTP job result endpoints
 
 ### Key Patterns
 - Factory Pattern: DataSourceFactory

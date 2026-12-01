@@ -1,6 +1,6 @@
 # 加密货币新闻分析工具
 
-一个**双域单体仓库（dual-domain monorepo）**的加密货币新闻分析系统，在同一代码库和共享 PostgreSQL/pgvector 数据库中同时运行两个限界上下文：**News**（RSS/X/REST 新闻抓取、LLM 分析、结构化报告）和 **Intelligence**（Telegram/V2EX 群组消息收集、AI 主题研究管线）。私有 ingestion 服务负责抓取、采集与主题研究调度，公网 analysis 服务负责 HTTP API、Telegram 命令、LLM 分析与结果查询。Phase 1 已完成服务拆分。
+一个加密货币新闻分析系统。私有 ingestion 服务负责抓取、去重和入库，公网 analysis 服务负责 HTTP API、Telegram 命令、LLM 分析与结果查询。数据存放在共享的 PostgreSQL/pgvector 数据库中。
 
 ## 当前架构
 
@@ -14,22 +14,13 @@
 
 ## 功能特性
 
-### 新闻分析域（News）
+### 新闻分析
 
 - 🔄 **多源数据收集**: 支持 RSS 订阅、X/Twitter 内容爬取和 REST API 数据源
 - 🤖 **智能分析**: 使用大语言模型进行内容分析和分类（Kimi / Grok / OpenCode Go），支持大户动向、利率事件、监管政策、真相揭露等多种分类
 - 📊 **结构化报告**: 生成 Markdown 格式的分析报告，通过 Telegram Bot 自动发送
-- 🔎 **统一语义搜索**: 跨域检索 News `content_items` 和 Intelligence `raw_intelligence_items`，通过 `UnifiedSemanticSearchHit` DTO 返回统一结果（含 `source_type`、`source_breakdown` 等字段），底层使用 UNION ALL + pgvector HNSW 索引。支持 `POST /semantic-search` 异步检索与 `/semantic_search` Telegram 命令
+- 🔎 **语义搜索**: 检索 `content_items`，通过 `UnifiedSemanticSearchHit` 返回结果（含 `source_breakdown`），底层使用 pgvector HNSW 索引。支持 `POST /semantic-search` 异步检索与 `/semantic_search` Telegram 命令
 - 🔧 **数据库优先的数据源管理**: 首次启动从 `config.jsonc` 导入，运行时通过数据库管理，支持 REST API 和 Telegram 命令操作
-
-### 情报研究域（Intelligence）
-
-作为 News 的**同行域**，Intelligence 独立运行一套 AI 主题研究管线，而非 Telegram 的附属功能：
-
-- 🧠 **AI 主题研究管线**: 基于 LLM 的持续研究，支持创建/修订/确认主题 → 每日定时研究 → 研究成果合并与归档的完整生命周期
-- 📥 **群组消息收集**: 从 Telegram 群组和 V2EX 论坛采集原始消息（RawIntelligenceItem），与新闻域的 ContentItem 完全分离
-- 🌐 **独立 API 和命令面**: 提供 `/intelligence/*` REST 接口和 `/topic_*` Telegram 命令
-- 🔗 **主题数据源关联**: 可选择关联 Intelligence 用途的数据源到研究主题，支持查看、替换、添加、移除操作
 
 ### 共享基础设施
 
@@ -58,13 +49,6 @@ crypto_news_analyzer/
 ├── crawlers/
 │   ├── rss_crawler.py          # RSS 爬取器
 │   └── x_crawler.py            # X/Twitter 爬取器
-├── intelligence/               # 情报主题研究管线（同行域）
-│   ├── pipeline.py             # 采集与主题研究调度
-│   ├── topics.py               # 主题 CRUD 管理
-│   ├── topic_prompts.py        # AI 提示词生成与版本管理
-│   ├── topic_research.py       # 每日定时主题研究
-│   ├── topic_findings.py       # 研究发现管理
-│   └── merge.py                # 研究成果合并
 ├── analyzers/
 │   ├── llm_analyzer.py         # LLM 分析器
 │   └── prompt_manager.py       # 提示词管理器
@@ -247,40 +231,11 @@ uv run flake8 crypto_news_analyzer/
 ### 可用命令
 
 - `/news_analyze [hours]` - 按时间窗口分析历史消息（不传参数时按“距上次成功分析时间”自动估算，最大24小时）
-- `/semantic_search <hours> <topic>` - 统一语义搜索（跨 News + Intelligence 两域，返回 `source_breakdown`）
+- `/semantic_search <hours> <topic>` - 语义搜索新闻，返回 `source_breakdown`
 - `/news_market` - 获取当前市场快照
 - `/status` - 查询系统运行状态
 - `/news_tokens` - 查看token使用统计
 - `/help` - 显示帮助信息
-
-### 情报主题命令
-
-- `/topic_create <theme>` - 从主题创建研究草稿（AI生成提示词）
-- `/topic_revise <topic_id> <feedback>` - 修订主题提示词
-- `/topic_set_prompt <topic_id> <prompt>` - 手动设置主题提示词
-- `/topic_confirm <topic_id>` - 确认并激活主题
-- `/topic_list` - 查看主题列表
-- `/topic_findings <topic_id>` - 查看主题研究成果
-- `/topic_prompt <topic_id>` - 查看主题提示词
-- `/topic_merge <topic_id>` - 合并主题研究成果
-
-- `/topic_archive <topic_id>` - 归档主题
-- `/topic_logs <topic_id>` - 查看主题研究运行日志
-- `/topic_sources <topic_id>` - 查看主题数据源关联（空关联时跳过定时研究）
-- `/topic_sources_set <topic_id> <ds_id...|none>` - 替换主题数据源关联（使用 `none` 清空所有关联）
-- `/topic_sources_add <topic_id> <ds_id...>` - 幂等添加主题数据源关联
-- `/topic_sources_remove <topic_id> <ds_id...>` - 幂等移除主题数据源关联
-
-### 主题数据源关联规则
-
-主题与数据源的关联遵循以下行为：
-
-- **新建主题默认空关联**：通过 `/topic_create` 或 `POST /intelligence/topics` 创建的主题在激活前不关联任何数据源。激活后如需关联，需显式调用 `/topic_sources_add` 或 `POST /intelligence/topics/{id}/datasources/{datasource_id}`。
-- **空关联跳过定时研究**：若主题已激活但未关联任何数据源，每日定时研究调度器会跳过该主题，不消耗 LLM token。
-- **关联变更不自动回填**：添加或移除数据源关联不会影响已完成的研究运行记录；变更仅从下一次定时研究周期开始生效。
-- **仅可关联 Intelligence 用途的数据源**：News 用途的数据源无法关联到 Intelligence 主题。创建数据源时请使用 `"purpose":"intelligence"`。
-
-详细 API 接口见下方 HTTP API 章节的「情报主题 API」部分。
 
 ### 多用户授权机制
 
@@ -342,22 +297,9 @@ TELEGRAM_AUTHORIZED_USERS=5844680524,@wingperp,@mcfangpy,@Huazero,@long0short
 - `POST /analyze`
 - `GET /analyze/{job_id}`
 - `GET /analyze/{job_id}/result`
-- `POST /semantic-search` — 统一语义搜索，跨域检索 `content_items` 和 `raw_intelligence_items`，返回 `source_breakdown`（含 `news.matched_count`、`news.retained_count`、`intelligence.matched_count`、`intelligence.retained_count`）
+- `POST /semantic-search` — 语义搜索 `content_items`，返回 `source_breakdown.news`
 - `GET /semantic-search/{job_id}`
 - `GET /semantic-search/{job_id}/result`
-
-### 情报主题 API（需 Bearer 认证）
-
-- `POST /intelligence/topics` - 创建主题草稿
-- `POST /intelligence/topics/{id}/revise` - 修订提示词
-- `PUT /intelligence/topics/{id}/prompt` - 手动设置提示词
-- `POST /intelligence/topics/{id}/confirm` - 确认激活
-- `GET /intelligence/topics` - 列出主题
-- `GET /intelligence/topics/{id}` - 主题详情（含提示词版本和研究成果）
-- `GET /intelligence/topics/{id}/datasources` - 查看主题数据源关联列表
-- `PUT /intelligence/topics/{id}/datasources` - 替换主题数据源关联（请求体: `{"datasource_ids": ["ds-xxx", "ds-yyy"]}`）
-- `POST /intelligence/topics/{id}/datasources/{datasource_id}` - 幂等添加主题数据源关联（路径参数）
-- `DELETE /intelligence/topics/{id}/datasources/{datasource_id}` - 幂等移除主题数据源关联（路径参数）
 
 ### 创建分析任务
 

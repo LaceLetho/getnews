@@ -14,7 +14,7 @@ Requests without a valid token receive HTTP 401.
 
 ## Overview
 
-Unified semantic search retrieves from both News (`content_items`) and Intelligence (`raw_intelligence_items`) domains via UNION ALL over pgvector HNSW indexes (`idx_content_embedding_hnsw` and `idx_intelligence_embedding_hnsw`). Both tables use `embedding vector(1536)` columns. Each hit carries a `source_domain` discriminator; the response includes a `source_breakdown` with per-domain `matched_count` and `retained_count`.
+Unified semantic search retrieves news from `content_items` with a pgvector HNSW index (`idx_content_embedding_hnsw`). The table uses an `embedding vector(1536)` column. Each hit carries `source_domain: news`; the response includes a `source_breakdown` with `matched_count` and `retained_count`.
 
 Semantic search is asynchronous and follows the same three-step pattern as `/analyze`:
 
@@ -80,7 +80,7 @@ GET /semantic-search/{job_id}
 | `normalized_intent` | string | Search intent (equals original query when `query_planning_enabled` is false, which is the default; LLM-normalized only when query planning is explicitly enabled) |
 | `matched_count` | integer | Total matched items before final retention |
 | `retained_count` | integer | Final retained items used for synthesis |
-| `source_breakdown` | object | Per-domain hit counts: `{"news": {"matched_count": N, "retained_count": M}, "intelligence": {"matched_count": N, "retained_count": M}}` |
+| `source_breakdown` | object | News hit counts: `{"news": {"matched_count": N, "retained_count": M}}` |
 | `time_window_hours` | integer | Search time window after server caps |
 | `created_at` | string (ISO 8601) | Job creation timestamp |
 | `started_at` | string (ISO 8601) or null | When execution began |
@@ -110,7 +110,7 @@ GET /semantic-search/{job_id}/result
 | `normalized_intent` | string | Search intent (equals original query when `query_planning_enabled` is false, which is the default; LLM-normalized only when query planning is explicitly enabled) |
 | `matched_count` | integer | Total matched items |
 | `retained_count` | integer | Final retained items |
-| `source_breakdown` | object | Per-domain hit counts: `{"news": {"matched_count": N, "retained_count": M}, "intelligence": {"matched_count": N, "retained_count": M}}` |
+| `source_breakdown` | object | News hit counts: `{"news": {"matched_count": N, "retained_count": M}}` |
 | `report` | string | Markdown semantic search report |
 | `time_window_hours` | integer | Search time window |
 | `error` | string or null | Error text when failed |
@@ -140,10 +140,10 @@ The live service currently returns the headings in Chinese (`# 主题检索报�
 ## Limits and Dependencies
 
 - Requires PostgreSQL with pgvector; SQLite is unsupported
-- Both `content_items` and `raw_intelligence_items` tables require `embedding vector(1536)` columns with HNSW indexes (`idx_content_embedding_hnsw`, `idx_intelligence_embedding_hnsw`) for performance
+- `content_items` requires an `embedding vector(1536)` column with an HNSW index (`idx_content_embedding_hnsw`)
 - Query length is capped at 300 characters
 - LLM query decomposition is disabled by default (`query_planning_enabled: false`). The `max_subqueries` cap (4) only applies when query planning is explicitly re-enabled. When disabled, the raw user query is embedded directly as a single subquery
-- Final retained results are capped at 200 unique items per domain before merging
+- Final retained results are capped at 200 unique news items
 - `OPENAI_API_KEY` is required for embedding generation
 - `KIMI_API_KEY` or `GROK_API_KEY` is required for report synthesis (and for query planning only when explicitly enabled)
 - **Time window**: Semantic search uses a separate, higher limit from `/analyze`. Default max is 720h (30 days), configured via `max_semantic_search_window_hours` in `analysis_config`. The analyze endpoint uses `max_analysis_window_hours` (default 24h). If `hours` exceeds the max, the response `warning` field indicates the cap was applied
@@ -160,12 +160,6 @@ uv run python -m crypto_news_analyzer.main --mode embedding-backfill --config ./
 
 Optional: add `--limit 1000` to process only part of the backlog.
 
-- To also backfill Intelligence embeddings:
-
-```bash
-uv run python -m crypto_news_analyzer.main --mode embedding-backfill --include-intelligence --intelligence-days 7 --config ./config.jsonc --batch-size 100
-```
-
 ## Updating
 
 Canonical sources for this reference:
@@ -175,9 +169,9 @@ Canonical sources for this reference:
 3. `crypto_news_analyzer/semantic_search/models.py` (UnifiedSemanticSearchHit DTO, source_breakdown contracts)
 4. `crypto_news_analyzer/domain/models.py`
 5. `docs/SEMANTIC_SEARCH_API_GUIDE.md`
-6. `migrations/postgresql/012_intelligence_embedding_schema.sql` (HNSW index creation)
-7. `tests/test_api_server_semantic_search.py`
-8. `tests/test_semantic_search_contracts.py`
+6. `migrations/postgresql/001_init.sql` (content embedding schema)
+7. `tests/news/test_api_server_semantic_search.py`
+8. `tests/shared/test_semantic_search_contracts.py`
 9. `tests/shared/test_openclaw_skill_smart_news.py`
 
 When sources disagree, trust code and tests over prose.

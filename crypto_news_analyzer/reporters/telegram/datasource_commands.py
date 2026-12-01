@@ -19,7 +19,6 @@ from ...datasource_payloads import (
 from ...domain.models import (
     DataSourceAlreadyExistsError,
     DataSourceInUseError,
-    DataSourceTopicAssociationError,
 )
 
 logger = logging.getLogger(__name__)
@@ -413,30 +412,6 @@ class DatasourceCommandsMixin:
                     response,
                 )
                 return
-            except DataSourceTopicAssociationError as exc:
-                response = (
-                    "⚠️ 删除冲突\n\n"
-                    f"数据源 ID {datasource_id} 当前不能删除，因为已关联到 {exc.topic_count} 个主题。\n"
-                    "请先使用 /topic_sources_remove 解除关联。"
-                )
-                self._log_expected_command_outcome(
-                    command="/datasource_delete",
-                    user_id=user_id,
-                    username=username,
-                    chat_type=chat_type,
-                    chat_id=chat_id,
-                    outcome="datasource delete blocked by topic association",
-                )
-                await update.message.reply_text(response)
-                self._log_command_execution(
-                    "/datasource_delete",
-                    user_id,
-                    username,
-                    None,
-                    False,
-                    response,
-                )
-                return
 
             if not deleted:
                 response = f"❌ 未找到数据源\n\n未找到 ID 为 {datasource_id} 的数据源。"
@@ -486,8 +461,8 @@ class DatasourceCommandsMixin:
         if repository is None:
             raise ValueError("数据源仓储未初始化")
 
-        if purpose is not None and purpose not in {"news", "intelligence"}:
-            raise ValueError("purpose must be one of: news, intelligence")
+        if purpose is not None and purpose != "news":
+            raise ValueError("purpose must be news")
 
         datasources = sorted(
             repository.list(purpose=purpose),
@@ -591,8 +566,8 @@ class DatasourceCommandsMixin:
             guidance_lines.append("- rest_api 不支持在 auth、headers、params 中内联提交密钥。")
         else:
             guidance_lines.append(
-                '- 顶层 JSON 结构: {"purpose":"news|intelligence",'
-                '"source_type":"rss|x|rest_api|telegram_group|v2ex",'
+                '- 顶层 JSON 结构: {"purpose":"news",'
+                '"source_type":"rss|x|rest_api",'
                 '"tags":[...],"config_payload":{...}}'
             )
             guidance_lines.append(
@@ -607,8 +582,6 @@ class DatasourceCommandsMixin:
     def _datasource_list_title(purpose: Optional[str]) -> str:
         if purpose == "news":
             return "📚 新闻数据源列表"
-        if purpose == "intelligence":
-            return "📚 渠道情报数据源列表"
         return "📚 数据源列表"
 
     async def _handle_unimplemented_datasource_command(

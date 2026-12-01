@@ -111,13 +111,13 @@ def validate_datasource_create_payload(payload: Mapping[str, Any]) -> ValidatedD
     raw_purpose = payload.get("purpose")
     purpose = str(raw_purpose or "").strip().lower()
     if purpose not in _get_supported_datasource_purposes():
-        raise DataSourcePayloadValidationError("purpose must be one of: news, intelligence")
+        raise DataSourcePayloadValidationError("purpose must be news")
 
     raw_source_type = payload.get("source_type")
     source_type = str(raw_source_type or "").strip().lower()
     if source_type not in _get_supported_datasource_types():
         raise DataSourcePayloadValidationError(
-            "source_type must be one of: rss, x, rest_api, telegram_group, v2ex"
+            "source_type must be one of: rss, x, rest_api"
         )
 
     raw_tags = payload.get("tags", [])
@@ -158,10 +158,6 @@ def validate_datasource_config_payload(
         return _validate_x_payload(payload)
     if normalized_source_type == DataSourceType.REST_API.value:
         return _validate_rest_api_payload(payload)
-    if normalized_source_type == DataSourceType.TELEGRAM_GROUP.value:
-        return _validate_telegram_group_payload(payload)
-    if normalized_source_type == DataSourceType.V2EX.value:
-        return _validate_v2ex_payload(payload)
 
     raise DataSourcePayloadValidationError(f"Unsupported datasource type: {source_type}")
 
@@ -264,88 +260,6 @@ def validate_telegram_datasource_create_payload(
     _reject_telegram_inline_secrets(config_payload.get("params", {}), container_name="params")
     return validated_payload
 
-
-def _validate_telegram_group_payload(payload: Mapping[str, Any]) -> Dict[str, Any]:
-    name = _require_non_empty_string(payload, field_name="name", source_type="telegram_group")
-    chat_id = payload.get("chat_id")
-    chat_username = payload.get("chat_username")
-
-    if chat_id is None and chat_username is None:
-        raise DataSourcePayloadValidationError("telegram_group requires chat_id or chat_username")
-
-    if chat_id is not None and not isinstance(chat_id, (int, str)):
-        raise DataSourcePayloadValidationError("telegram_group.chat_id must be a string or integer")
-    if isinstance(chat_id, str) and not chat_id.strip():
-        raise DataSourcePayloadValidationError("telegram_group.chat_id must not be blank")
-
-    if chat_username is not None and not isinstance(chat_username, str):
-        raise DataSourcePayloadValidationError("telegram_group.chat_username must be a string")
-    if isinstance(chat_username, str) and not chat_username.strip():
-        raise DataSourcePayloadValidationError("telegram_group.chat_username must not be blank")
-
-    _reject_secret_like_payload(payload, source_type="telegram_group")
-
-    normalized_payload: Dict[str, Any] = {"name": name}
-    if chat_id is not None:
-        normalized_payload["chat_id"] = chat_id
-    if chat_username is not None:
-        normalized_payload["chat_username"] = chat_username.strip()
-    return normalized_payload
-
-
-def _validate_v2ex_payload(payload: Mapping[str, Any]) -> Dict[str, Any]:
-    name = _require_non_empty_string(payload, field_name="name", source_type="v2ex")
-
-    api_version = str(payload.get("api_version", "v2") or "").strip().lower()
-    if api_version not in V2EX_ALLOWED_API_VERSIONS:
-        raise DataSourcePayloadValidationError("v2ex.api_version must be v1 or v2")
-
-    if "node_allowlist" not in payload:
-        raise DataSourcePayloadValidationError(
-            "v2ex.node_allowlist must be provided (use an empty list to allow all nodes)"
-        )
-
-    node_allowlist = payload.get("node_allowlist")
-    if not isinstance(node_allowlist, list):
-        raise DataSourcePayloadValidationError("v2ex.node_allowlist must be a list of strings")
-
-    normalized_node_allowlist = []
-    for node_name in node_allowlist:
-        if not isinstance(node_name, str) or not node_name.strip():
-            raise DataSourcePayloadValidationError(
-                "v2ex.node_allowlist must contain only non-empty strings"
-            )
-        normalized_node_allowlist.append(node_name.strip())
-
-    pat_env_var_name = payload.get("pat_env_var_name")
-    if pat_env_var_name is not None:
-        if not isinstance(pat_env_var_name, str) or not pat_env_var_name.strip():
-            raise DataSourcePayloadValidationError(
-                "v2ex.pat_env_var_name must be a non-empty string"
-            )
-        normalized_pat_env_var_name = pat_env_var_name.strip()
-        if not _looks_like_env_var_name(normalized_pat_env_var_name):
-            raise DataSourcePayloadValidationError(
-                "v2ex.pat_env_var_name must be an environment variable name"
-            )
-    else:
-        normalized_pat_env_var_name = None
-
-    crawler_mode = str(payload.get("crawler_mode", "") or "").strip().lower()
-    if crawler_mode == "html":
-        raise DataSourcePayloadValidationError("v2ex.crawler_mode cannot be html")
-
-    _reject_v2ex_html_scraping_fields(payload)
-    _reject_secret_like_payload(payload, source_type="v2ex")
-
-    normalized_payload: Dict[str, Any] = {
-        "name": name,
-        "api_version": api_version,
-        "node_allowlist": normalized_node_allowlist,
-    }
-    if normalized_pat_env_var_name is not None:
-        normalized_payload["pat_env_var_name"] = normalized_pat_env_var_name
-    return normalized_payload
 
 
 def _validate_rss_payload(payload: Mapping[str, Any]) -> Dict[str, Any]:
@@ -493,30 +407,6 @@ def _contains_inline_secret_token(normalized_key: str) -> bool:
         for variant in normalized_variants
     )
 
-
-def _reject_v2ex_html_scraping_fields(payload: Mapping[str, Any]) -> None:
-    forbidden_keys = {
-        "html_selector",
-        "article_selector",
-        "content_selector",
-        "css_selector",
-        "css_selectors",
-        "selector",
-        "selectors",
-        "list_selector",
-        "xpath",
-        "xpath_selector",
-    }
-    for raw_key in payload.keys():
-        normalized_key = str(raw_key).strip().lower().replace("-", "_")
-        if (
-            normalized_key in forbidden_keys
-            or "selector" in normalized_key
-            or normalized_key == "html"
-        ):
-            raise DataSourcePayloadValidationError(
-                "v2ex payload cannot include HTML scraping or CSS selector fields"
-            )
 
 
 def _looks_like_env_var_name(value: str) -> bool:

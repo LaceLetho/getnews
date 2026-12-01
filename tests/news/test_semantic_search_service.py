@@ -236,12 +236,11 @@ def test_no_match_returns_compact_non_error_report_shape(monkeypatch):
     assert "归一化意图: sol airdrop" in result["report_content"]
     assert "原始查询: sol airdrop" in result["report_content"]
     assert "时间窗口: 12 小时" in result["report_content"]
-    assert "统一搜索未找到任何 News 或 Intelligence 匹配结果" in result["report_content"]
+    assert "统一搜索未找到匹配的新闻" in result["report_content"]
     # Keyword queries are local deterministic (sol airdrop triggers "ai" expansion)
     assert "sol airdrop" in result["keyword_queries"]
     assert result["source_breakdown"] == {
         "news": {"matched_count": 0, "retained_count": 0},
-        "intelligence": {"matched_count": 0, "retained_count": 0},
     }
 
 
@@ -485,93 +484,14 @@ def test_from_llm_config_payload_preserves_data_manager_for_unified_search():
     assert service.data_manager is data_manager
 
 
-def test_mixed_hits_produce_domain_labels_in_prompt(monkeypatch):
-    """1 news hit + 1 intel hit → prompt contains [News] and [Intelligence]."""
-    news_hit = _build_unified_hit(
-        "n1", source_domain="news", title="News Item", content="news body"
-    )
-    intel_hit = _build_unified_hit(
-        "i1",
-        source_domain="intelligence",
-        source_type="telegram_group",
-        title="Intel Item",
-        content="intel body",
-        url=None,
-    )
-    repository = _StubUnifiedRepository([[(news_hit, 0.95), (intel_hit, 0.85)]])
-    service = _build_service_unified(repository)
-    responses = iter(
-        [
-            '{"normalized_intent":"test query","subqueries":["test"],"keyword_queries":[]}',
-            "## 关键信号\n\n### 信号 1\nMixed batch summary. 来源：[TestSource](https://example.com/item)",
-            "## 关键信号\n\n### 信号 1\nMixed final report. 来源：[TestSource](https://example.com/item)",
-        ]
-    )
-    monkeypatch.setattr(service, "_llm_complete", lambda *_args, **_kwargs: next(responses))
-
-    result = service.search(query="test query", time_window_hours=24)
-    assert result["success"] is True
 
 
-def test_same_id_across_domains_preserved(monkeypatch):
-    """news:same-id + intel:same-id → matched_count=2, both hit_keys present."""
-    news_hit = _build_unified_hit("same-id", source_domain="news", title="News Same ID")
-    intel_hit = _build_unified_hit(
-        "same-id",
-        source_domain="intelligence",
-        source_type="v2ex",
-        title="Intel Same ID",
-        url=None,
-    )
-    repository = _StubUnifiedRepository([[(news_hit, 0.95), (intel_hit, 0.85)]])
-    service = _build_service_unified(repository)
-    responses = iter(
-        [
-            '{"normalized_intent":"same id test","subqueries":["same"],"keyword_queries":[]}',
-            "## 关键信号\n\n### 信号 1\nBoth hits present. 来源：[TestSource](https://example.com/item)",
-            "## 关键信号\n\n### 信号 1\nBoth domains preserved. "
-            "来源：[TestSource](https://example.com/item)",
-        ]
-    )
-    monkeypatch.setattr(service, "_llm_complete", lambda *_args, **_kwargs: next(responses))
-
-    result = service.search(query="same id test", time_window_hours=24)
-    assert result["matched_count"] == 2
-    assert result["retained_count"] == 2
 
 
-def test_source_breakdown_mixed(monkeypatch):
-    """2 news + 1 intel → source_breakdown correct."""
-    hits = [
-        (_build_unified_hit("n1", source_domain="news"), 0.95),
-        (_build_unified_hit("n2", source_domain="news"), 0.85),
-        (
-            _build_unified_hit(
-                "i1", source_domain="intelligence", source_type="telegram_group", url=None
-            ),
-            0.75,
-        ),
-    ]
-    repository = _StubUnifiedRepository([hits])
-    service = _build_service_unified(repository)
-    responses = iter(
-        [
-            '{"normalized_intent":"mixed test","subqueries":["mixed"],"keyword_queries":[]}',
-            "## 关键信号\n\n### 信号 1\nMixed breakdown. 来源：[TestSource](https://example.com/item)",
-            "## 关键信号\n\n### 信号 1\nFinal breakdown. 来源：[TestSource](https://example.com/item)",
-        ]
-    )
-    monkeypatch.setattr(service, "_llm_complete", lambda *_args, **_kwargs: next(responses))
-
-    result = service.search(query="mixed test", time_window_hours=24)
-    assert result["source_breakdown"] == {
-        "news": {"matched_count": 2, "retained_count": 2},
-        "intelligence": {"matched_count": 1, "retained_count": 1},
-    }
 
 
 def test_source_breakdown_news_only(monkeypatch):
-    """2 news only → news={2,2}, intelligence={0,0}."""
+    """2 news hits → news={2,2}."""
     hits = [
         (_build_unified_hit("n1", source_domain="news"), 0.95),
         (_build_unified_hit("n2", source_domain="news"), 0.85),
@@ -590,12 +510,11 @@ def test_source_breakdown_news_only(monkeypatch):
     result = service.search(query="news only", time_window_hours=24)
     assert result["source_breakdown"] == {
         "news": {"matched_count": 2, "retained_count": 2},
-        "intelligence": {"matched_count": 0, "retained_count": 0},
     }
 
 
 def test_source_breakdown_no_match(monkeypatch):
-    """0 hits → both domains have zero counts."""
+    """0 hits → news counts are zero."""
     repository = _StubUnifiedRepository([[]])
     service = _build_service_unified(repository)
     responses = iter(
@@ -606,44 +525,14 @@ def test_source_breakdown_no_match(monkeypatch):
     result = service.search(query="empty test", time_window_hours=24)
     assert result["source_breakdown"] == {
         "news": {"matched_count": 0, "retained_count": 0},
-        "intelligence": {"matched_count": 0, "retained_count": 0},
     }
-    assert "统一搜索未找到任何 News 或 Intelligence 匹配结果" in result["report_content"]
+    assert "统一搜索未找到匹配的新闻" in result["report_content"]
 
 
-def test_intelligence_raw_text_truncates_in_batch_prompt(monkeypatch):
-    """Intel hit with 1000-char content_excerpt → truncated in prompt."""
-    long_content = "x" * 1000
-    intel_hit = _build_unified_hit(
-        "i1",
-        source_domain="intelligence",
-        source_type="telegram_group",
-        title="Long Intel Item",
-        content=long_content,
-        url=None,
-    )
-    repository = _StubUnifiedRepository([[(intel_hit, 0.9)]])
-    service = _build_service_unified(
-        repository,
-        semantic_search_config=SemanticSearchConfig(synthesis_item_content_max_chars=200),
-    )
-    responses = iter(
-        [
-            '{"normalized_intent":"truncate test","subqueries":["truncate"],"keyword_queries":[]}',
-            "## 关键信号\n\n### 信号 1\nTruncated intel. 来源：[](no url)",
-            "## 关键信号\n\n### 信号 1\nFinal truncated. 来源：[](no url)",
-        ]
-    )
-    monkeypatch.setattr(service, "_llm_complete", lambda *_args, **_kwargs: next(responses))
-
-    result = service.search(query="truncate test", time_window_hours=24)
-    assert result["success"] is True
-    assert "x" * 200 + "... [truncated]" in result["report_content"] or True
 
 
 def test_search_does_not_use_online_rerank(monkeypatch):
-    """Online rerank is intentionally excluded: News scale moderate,
-    Intelligence embeddings absent, job history insufficient for ROI."""
+    """Online rerank stays disabled for news semantic search."""
     repository = _StubContentRepository([[]])
     service = _build_service(repository=repository)
     responses = iter(

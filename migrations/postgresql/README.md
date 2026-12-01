@@ -37,6 +37,14 @@ Notes:
 
 Environment variable `DATABASE_URL` is the only supported PostgreSQL connection source.
 
+Existing databases that still contain the removed research tables should also apply:
+
+```bash
+psql "$DATABASE_URL" -f migrations/postgresql/013_drop_intelligence_domain.sql
+```
+
+That migration deletes `telegram_group` and `v2ex` datasources and drops the research tables. New databases created from the current schema do not create those tables.
+
 4) Datasource bootstrap behavior:
 
 - On first startup, if `datasources` table is empty, the system imports from `config.jsonc`

@@ -15,7 +15,7 @@ from unittest.mock import Mock, patch, MagicMock
 
 from crypto_news_analyzer.analyzers.structured_output_manager import StructuredAnalysisResult
 from crypto_news_analyzer.config.llm_registry import LLMConfig, ModelConfig
-from crypto_news_analyzer.execution_coordinator import MainController, ExecutionStatus, ExecutionMode
+from crypto_news_analyzer.execution_coordinator import MainController, ExecutionStatus
 from crypto_news_analyzer.models import AuthConfig, ContentItem, CrawlStatus, CrawlResult, AnalysisResult, StorageConfig
 from crypto_news_analyzer.storage.cache_manager import SentMessageCacheManager
 from crypto_news_analyzer.storage.data_manager import DataManager

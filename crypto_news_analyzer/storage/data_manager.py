@@ -29,7 +29,6 @@ from ..domain.models import ACTIVE_INGESTION_JOB_STATUSES, DataSource
 from ..utils.logging import get_log_manager
 from ..utils.errors import StorageError, UnsupportedBackendError
 from .postgres_connection import connect_postgres_with_retry
-from .intelligence_schema import initialize_intelligence_tables
 
 logger = get_log_manager().get_logger(__name__)
 
@@ -418,18 +417,10 @@ class DataManager:
                 CREATE INDEX IF NOT EXISTS idx_datasource_tags_tag
                 ON datasource_tags (tag)
             """)
-            self._initialize_intelligence_tables(cursor)
 
             conn.commit()
             logger.info("数据库表结构初始化完成")
 
-    def _initialize_intelligence_tables(self, cursor: Any) -> None:
-        """Create intelligence domain tables (delegates to intelligence_schema module)."""
-        initialize_intelligence_tables(
-            cursor=cursor,
-            backend=self.backend,
-            pgvector_dimensions=self.config.pgvector_dimensions,
-        )
 
     @contextmanager
     def _get_connection(self):
@@ -1244,108 +1235,6 @@ class DataManager:
                 conn.commit()
                 return updated
 
-    def get_raw_intelligence_items_missing_embeddings(
-        self,
-        limit: int,
-        exclude_ids: Optional[List[str]] = None,
-        intelligence_days: int = 7,
-    ) -> List[Dict[str, Any]]:
-        """Fetch raw_intelligence_items with NULL embedding, within N days, with non-empty raw_text.
-
-        Args:
-            limit: Maximum number of rows to return.
-            exclude_ids: IDs to exclude from results (e.g. previously failed rows).
-            intelligence_days: Only include rows with collected_at within this many days.
-
-        Returns:
-            List of dicts with id, raw_text, collected_at, source_type.
-        """
-        self._ensure_semantic_search_supported("intelligence embedding fetch")
-
-        bounded_limit = max(1, limit)
-        excluded_ids = [cid for cid in (exclude_ids or []) if cid]
-
-        cutoff = datetime.utcnow() - timedelta(days=intelligence_days)
-
-        exclusion_sql = ""
-        params: List[Any] = [cutoff]
-        if excluded_ids:
-            placeholders = ", ".join("?" for _ in excluded_ids)
-            exclusion_sql = f" AND id NOT IN ({placeholders})"
-            params.extend(excluded_ids)
-        params.append(bounded_limit)
-
-        with self._get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                self._sql("""
-                SELECT id, raw_text, collected_at, source_type
-                FROM raw_intelligence_items
-                WHERE embedding IS NULL
-                  AND collected_at >= ?
-                  AND raw_text IS NOT NULL
-                  AND TRIM(raw_text) != ''
-                {exclusion_sql}
-                ORDER BY collected_at DESC
-                LIMIT ?
-                """.format(exclusion_sql=exclusion_sql)),
-                tuple(params),
-            )
-            rows: List[Dict[str, Any]] = []
-            for row in cursor.fetchall():
-                rows.append(
-                    {
-                        "id": row["id"],
-                        "raw_text": row["raw_text"],
-                        "collected_at": row["collected_at"],
-                        "source_type": row["source_type"],
-                    }
-                )
-            return rows
-
-    def update_raw_intelligence_item_embedding(
-        self, content_id: str, embedding: List[float], model: str
-    ) -> bool:
-        """Persist embedding for a raw_intelligence_items row (idempotent: only if NULL).
-
-        Args:
-            content_id: The row id.
-            embedding: Embedding vector.
-            model: Embedding model name.
-
-        Returns:
-            True if a row was updated, False otherwise.
-        """
-        self._ensure_semantic_search_supported("intelligence embedding persistence")
-
-        if not embedding:
-            raise ValueError("embedding cannot be empty")
-        if not model or not model.strip():
-            raise ValueError("model cannot be empty")
-
-        with self._lock:
-            with self._get_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute(
-                    self._sql("""
-                    UPDATE raw_intelligence_items
-                    SET embedding = CAST(? AS vector),
-                        embedding_model = ?,
-                        embedding_updated_at = ?
-                    WHERE id = ?
-                      AND embedding IS NULL
-                    """),
-                    (
-                        self._pgvector_literal(embedding),
-                        model.strip(),
-                        datetime.utcnow().isoformat(),
-                        content_id,
-                    ),
-                )
-                updated = cursor.rowcount > 0
-                conn.commit()
-                return updated
-
     def semantic_search_similar(
         self,
         query_embedding: List[float],
@@ -1532,22 +1421,19 @@ class DataManager:
         embedding_model: str,
         per_subquery_limit: int,
     ) -> "List[UnifiedSemanticSearchHit]":
-        """Cross-domain vector similarity search over content_items + raw_intelligence_items.
-
-        Uses UNION ALL to retrieve matching rows from both tables in a single
-        round-trip, then orders the combined result set by similarity DESC.
+        """Vector similarity search over content_items.
 
         Args:
             query_embedding: Query vector for the <=> distance operator.
             since_time: Lower time bound (inclusive).
             max_hours: Upper time bound relative to since_time.
             limit: Maximum total results to return (outer LIMIT).
-            embedding_model: Filter rows to this embedding_model on both tables.
-            per_subquery_limit: Per-table LIMIT applied to each UNION ALL branch.
+            embedding_model: Filter rows to this embedding_model.
+            per_subquery_limit: Maximum rows to return before the outer limit.
 
         Returns:
             List of UnifiedSemanticSearchHit sorted by similarity DESC,
-            coalesced published/collected_at DESC, source_domain ASC, id ASC.
+            publish time DESC, then id ASC.
         """
         self._ensure_semantic_search_supported("unified semantic search retrieval")
 
@@ -1566,7 +1452,7 @@ class DataManager:
 
         now = datetime.now(timezone.utc)
         end_time = min(now, normalized_since_time + timedelta(hours=max_hours))
-        bounded_per_limit = max(1, per_subquery_limit)
+        _ = per_subquery_limit
         bounded_outer_limit = max(1, limit)
         query_vector = self._pgvector_literal(query_embedding)
 
@@ -1579,18 +1465,11 @@ class DataManager:
             time_start,
             time_end,
             query_vector,
-            bounded_per_limit,
-            query_vector,
-            embedding_model,
-            time_start,
-            time_end,
-            query_vector,
-            bounded_per_limit,
             bounded_outer_limit,
         ]
 
         sql = self._sql("""
-        (SELECT
+        SELECT
             'news' AS source_domain,
             id,
             source_type,
@@ -1608,30 +1487,7 @@ class DataManager:
           AND embedding_model = ?
           AND publish_time >= ?
           AND publish_time <= ?
-        ORDER BY embedding <=> CAST(? AS vector) ASC
-        LIMIT ?)
-        UNION ALL
-        (SELECT
-            'intelligence' AS source_domain,
-            id,
-            source_type,
-            source_type AS source_name,
-            datasource_id AS source_id,
-            LEFT(raw_text, 80) AS title,
-            raw_text AS content_excerpt,
-            source_url AS url,
-            published_at,
-            collected_at,
-            COALESCE(published_at, collected_at) AS sort_time,
-            1 - (embedding <=> CAST(? AS vector)) AS similarity
-        FROM raw_intelligence_items
-        WHERE embedding IS NOT NULL
-          AND embedding_model = ?
-          AND COALESCE(published_at, collected_at) >= ?
-          AND COALESCE(published_at, collected_at) <= ?
-        ORDER BY embedding <=> CAST(? AS vector) ASC
-        LIMIT ?)
-        ORDER BY similarity DESC, sort_time DESC, source_domain ASC, id ASC
+        ORDER BY embedding <=> CAST(? AS vector) ASC, publish_time DESC, id ASC
         LIMIT ?
         """)
 
@@ -1648,21 +1504,20 @@ class DataManager:
         limit: int,
         per_subquery_limit: int,
     ) -> "List[UnifiedSemanticSearchHit]":
-        """Cross-domain keyword/LIKE search over content_items + raw_intelligence_items.
+        """Keyword/LIKE search over content_items.
 
-        Scores rows by total LIKE hit count across all keyword terms. Uses UNION ALL
-        to combine results from both tables in a single round-trip.
+        Scores rows by total LIKE hit count across all keyword terms.
 
         Args:
             keyword_queries: List of normalized keyword terms for LIKE matching.
             since_time: Lower time bound (inclusive).
             max_hours: Upper time bound relative to since_time.
-            limit: Maximum total results to return (outer LIMIT).
-            per_subquery_limit: Per-table LIMIT applied to each UNION ALL branch.
+            limit: Maximum total results to return.
+            per_subquery_limit: Unused compatibility argument retained by callers.
 
         Returns:
             List of UnifiedSemanticSearchHit sorted by lexical_score DESC,
-            coalesced published/collected_at DESC, source_domain ASC, id ASC.
+            publish time DESC, then id ASC.
         """
         self._ensure_semantic_search_supported("unified semantic search keyword retrieval")
 
@@ -1689,7 +1544,7 @@ class DataManager:
 
         now = datetime.now(timezone.utc)
         end_time = min(now, normalized_since_time + timedelta(hours=max_hours))
-        bounded_per_limit = max(1, per_subquery_limit)
+        _ = per_subquery_limit
         bounded_outer_limit = max(1, limit)
 
         time_start = normalized_since_time.isoformat()
@@ -1697,13 +1552,9 @@ class DataManager:
 
         content_score_clauses: List[str] = []
         content_filter_clauses: List[str] = []
-        intel_score_clauses: List[str] = []
-        intel_filter_clauses: List[str] = []
 
         content_score_params: List[Any] = []
         content_filter_params: List[Any] = []
-        intel_score_params: List[Any] = []
-        intel_filter_params: List[Any] = []
 
         for query in normalized_queries:
             like_term = f"%{query}%"
@@ -1718,39 +1569,19 @@ class DataManager:
             )
             content_filter_params.extend([like_term, like_term, like_term])
 
-        for query in normalized_queries:
-            like_term = f"%{query}%"
-            intel_score_clauses.append("""
-                CASE WHEN lower(source_type) LIKE ? THEN 4 ELSE 0 END +
-                CASE WHEN lower(raw_text) LIKE ? THEN 16 ELSE 0 END
-                """)
-            intel_score_params.extend([like_term, like_term])
-            intel_filter_clauses.append(
-                "(lower(source_type) LIKE ? OR lower(raw_text) LIKE ?)"
-            )
-            intel_filter_params.extend([like_term, like_term])
-
         content_score_expr = " + ".join(content_score_clauses)
         content_filter_expr = " OR ".join(content_filter_clauses)
-        intel_score_expr = " + ".join(intel_score_clauses)
-        intel_filter_expr = " OR ".join(intel_filter_clauses)
 
         params: List[Any] = [
             *content_score_params,
             time_start,
             time_end,
             *content_filter_params,
-            bounded_per_limit,
-            *intel_score_params,
-            time_start,
-            time_end,
-            *intel_filter_params,
-            bounded_per_limit,
             bounded_outer_limit,
         ]
 
         sql = self._sql(f"""
-        (SELECT
+        SELECT
             'news' AS source_domain,
             id,
             source_type,
@@ -1767,29 +1598,7 @@ class DataManager:
         WHERE publish_time >= ?
           AND publish_time <= ?
           AND ({content_filter_expr})
-        ORDER BY lexical_score DESC, publish_time DESC
-        LIMIT ?)
-        UNION ALL
-        (SELECT
-            'intelligence' AS source_domain,
-            id,
-            source_type,
-            source_type AS source_name,
-            datasource_id AS source_id,
-            LEFT(raw_text, 80) AS title,
-            raw_text AS content_excerpt,
-            source_url AS url,
-            published_at,
-            collected_at,
-            COALESCE(published_at, collected_at) AS sort_time,
-            ({intel_score_expr}) AS lexical_score
-        FROM raw_intelligence_items
-        WHERE COALESCE(published_at, collected_at) >= ?
-          AND COALESCE(published_at, collected_at) <= ?
-          AND ({intel_filter_expr})
-        ORDER BY lexical_score DESC, COALESCE(published_at, collected_at) DESC
-        LIMIT ?)
-        ORDER BY lexical_score DESC, sort_time DESC, source_domain ASC, id ASC
+        ORDER BY lexical_score DESC, publish_time DESC, id ASC
         LIMIT ?
         """)
 
@@ -2540,275 +2349,6 @@ class DataManager:
             return value.isoformat()
         return value
 
-    def upsert_raw_intelligence_item(self, item: Dict[str, Any]) -> str:
-        columns = [
-            "id",
-            "source_type",
-            "source_id",
-            "external_id",
-            "source_url",
-            "chat_id",
-            "thread_id",
-            "topic_id",
-            "raw_text",
-            "content_hash",
-            "published_at",
-            "collected_at",
-            "expires_at",
-            "edit_status",
-            "edit_timestamp",
-            "created_at",
-            "datasource_id",
-        ]
-        values = [self._dt_out(item.get(column)) for column in columns]
-        assignments = ", ".join(f"{column} = excluded.{column}" for column in columns[1:])
-        conflict_target = "(id)"
-        if item.get("external_id") is not None:
-            conflict_target = "(source_type, source_id, external_id) WHERE external_id IS NOT NULL"
-        with self._lock:
-            with self._get_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute(
-                    self._sql(f"""
-                    INSERT INTO raw_intelligence_items ({', '.join(columns)})
-                    VALUES ({', '.join(['?'] * len(columns))})
-                    ON CONFLICT {conflict_target} DO UPDATE SET {assignments}
-                    RETURNING id
-                    """),
-                    tuple(values),
-                )
-                row = cursor.fetchone()
-                conn.commit()
-                if row is None:
-                    return str(item["id"])
-                return str(row["id"] if self.backend == "postgres" else row[0])
-
-    def _serialize_raw_intelligence_item_row(self, row: Any) -> Dict[str, Any]:
-        keys = [
-            "id",
-            "source_type",
-            "source_id",
-            "external_id",
-            "source_url",
-            "chat_id",
-            "thread_id",
-            "topic_id",
-            "raw_text",
-            "content_hash",
-            "published_at",
-            "collected_at",
-            "expires_at",
-            "edit_status",
-            "edit_timestamp",
-            "created_at",
-            "datasource_id",
-        ]
-        return {key: self._dt_out(row[key]) for key in keys}
-
-    def get_raw_intelligence_items_by_source(
-        self, source_type: str, source_id: str, limit: int, offset: int
-    ) -> List[Dict[str, Any]]:
-        with self._get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                self._sql("""
-                SELECT * FROM raw_intelligence_items
-                WHERE source_type = ? AND source_id = ?
-                ORDER BY collected_at DESC
-                LIMIT ? OFFSET ?
-                """),
-                (source_type, source_id, max(1, limit), max(0, offset)),
-            )
-            return [self._serialize_raw_intelligence_item_row(row) for row in cursor.fetchall()]
-
-    def get_raw_intelligence_items_expiring_before(
-        self, cutoff_time: datetime
-    ) -> List[Dict[str, Any]]:
-        with self._get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                self._sql(
-                    "SELECT * FROM raw_intelligence_items WHERE collected_at < ? ORDER BY collected_at"
-                ),
-                (cutoff_time.isoformat(),),
-            )
-            return [self._serialize_raw_intelligence_item_row(row) for row in cursor.fetchall()]
-
-    def delete_expired_raw_intelligence_items(self, cutoff_time: datetime) -> int:
-        with self._lock:
-            with self._get_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute(
-                    self._sql("DELETE FROM raw_intelligence_items WHERE expires_at < ?"),
-                    (cutoff_time.isoformat(),),
-                )
-                deleted = cursor.rowcount
-                conn.commit()
-                return int(deleted)
-
-    def purge_raw_intelligence_text_older_than(self, cutoff_time: datetime) -> int:
-        with self._lock:
-            with self._get_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute(
-                    self._sql("""
-                    UPDATE raw_intelligence_items
-                    SET raw_text = NULL
-                    WHERE collected_at < ? AND raw_text IS NOT NULL
-                    """),
-                    (cutoff_time.isoformat(),),
-                )
-                updated = cursor.rowcount
-                conn.commit()
-                return int(updated)
-
-    def get_raw_intelligence_item_by_id(self, item_id: str) -> Optional[Dict[str, Any]]:
-        with self._get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                self._sql("SELECT * FROM raw_intelligence_items WHERE id = ? LIMIT 1"),
-                (item_id,),
-            )
-            row = cursor.fetchone()
-        return self._serialize_raw_intelligence_item_row(row) if row else None
-
-    def upsert_intelligence_topic(self, topic: Dict[str, Any]) -> str:
-        columns = [
-            "id",
-            "name",
-            "lifecycle_status",
-            "created_at",
-            "updated_at",
-        ]
-        values: List[Any] = []
-        for column in columns:
-            value = topic.get(column)
-            if isinstance(value, datetime):
-                value = value.isoformat()
-            values.append(value)
-        excluded = "EXCLUDED" if self.backend == "postgres" else "excluded"
-        assignments = ", ".join(f"{column} = {excluded}.{column}" for column in columns[1:])
-        with self._lock:
-            with self._get_connection() as conn:
-                conn.cursor().execute(
-                    self._sql(f"""
-                    INSERT INTO intelligence_topics ({', '.join(columns)})
-                    VALUES ({', '.join(['?'] * len(columns))})
-                    ON CONFLICT(id) DO UPDATE SET {assignments}
-                    """),
-                    tuple(values),
-                )
-                conn.commit()
-                return str(topic["id"])
-
-    def _serialize_intelligence_topic_row(self, row: Any) -> Dict[str, Any]:
-        return {key: self._dt_out(row[key]) for key in row.keys()}
-
-    def get_intelligence_topic_by_id(self, topic_id: str) -> Optional[Dict[str, Any]]:
-        with self._get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                self._sql("SELECT * FROM intelligence_topics WHERE id = ? LIMIT 1"),
-                (topic_id,),
-            )
-            row = cursor.fetchone()
-        return self._serialize_intelligence_topic_row(row) if row else None
-
-    def list_intelligence_topics(
-        self, lifecycle_status: Optional[str] = None, limit: int = 100, offset: int = 0
-    ) -> List[Dict[str, Any]]:
-        filters: List[str] = []
-        params: List[Any] = []
-        if lifecycle_status is not None:
-            filters.append("lifecycle_status = ?")
-            params.append(lifecycle_status)
-        where = f"WHERE {' AND '.join(filters)}" if filters else ""
-        with self._get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                self._sql(f"""
-                SELECT * FROM intelligence_topics
-                {where}
-                ORDER BY updated_at DESC
-                LIMIT ? OFFSET ?
-                """),
-                (*params, max(1, limit), max(0, offset)),
-            )
-            return [self._serialize_intelligence_topic_row(row) for row in cursor.fetchall()]
-
-    def count_intelligence_topics(self, lifecycle_status: Optional[str] = None) -> int:
-        filters: List[str] = []
-        params: List[Any] = []
-        if lifecycle_status is not None:
-            filters.append("lifecycle_status = ?")
-            params.append(lifecycle_status)
-        where = f"WHERE {' AND '.join(filters)}" if filters else ""
-        with self._get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                self._sql(f"SELECT COUNT(*) AS total FROM intelligence_topics {where}"),
-                tuple(params),
-            )
-            row = cursor.fetchone()
-            if row is None:
-                return 0
-            return int(row["total"] if self.backend == "postgres" else row[0])
-
-    def upsert_intelligence_checkpoint(self, checkpoint: Dict[str, Any]) -> None:
-        payload = dict(checkpoint)
-        payload["checkpoint_data"] = json.dumps(
-            payload.get("checkpoint_data") or {}, ensure_ascii=False
-        )
-        for key in ["last_crawled_at", "created_at", "updated_at"]:
-            payload[key] = self._dt_out(payload.get(key))
-        with self._lock:
-            with self._get_connection() as conn:
-                conn.cursor().execute(
-                    self._sql("""
-                    INSERT INTO intelligence_crawl_checkpoints
-                    (source_type, source_id, last_crawled_at, last_external_id, checkpoint_data,
-                     status, error_message, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(source_type, source_id) DO UPDATE SET
-                        last_crawled_at = excluded.last_crawled_at,
-                        last_external_id = excluded.last_external_id,
-                        checkpoint_data = excluded.checkpoint_data,
-                        status = excluded.status,
-                        error_message = excluded.error_message,
-                        updated_at = excluded.updated_at
-                    """),
-                    (
-                        payload["source_type"],
-                        payload["source_id"],
-                        payload.get("last_crawled_at"),
-                        payload.get("last_external_id"),
-                        payload["checkpoint_data"],
-                        payload.get("status"),
-                        payload.get("error_message"),
-                        payload.get("created_at"),
-                        payload.get("updated_at"),
-                    ),
-                )
-                conn.commit()
-
-    def get_intelligence_checkpoint(
-        self, source_type: str, source_id: str
-    ) -> Optional[Dict[str, Any]]:
-        with self._get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                self._sql("""
-                SELECT * FROM intelligence_crawl_checkpoints
-                WHERE source_type = ? AND source_id = ? LIMIT 1
-                """),
-                (source_type, source_id),
-            )
-            row = cursor.fetchone()
-            if not row:
-                return None
-            data = {key: self._dt_out(row[key]) for key in row.keys()}
-            data["checkpoint_data"] = self._json_load(data.get("checkpoint_data"), {})
-            return data
 
     def _serialize_analysis_job_row(self, row: Any) -> Dict[str, Any]:
         def _serialize_datetime(value: Any) -> Any:
