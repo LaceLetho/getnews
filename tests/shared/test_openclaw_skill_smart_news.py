@@ -10,7 +10,6 @@ ANALYZE_WORKFLOW_PATH = REFERENCE_DIR / "analyze-workflow.md"
 DATASOURCE_MANAGEMENT_PATH = REFERENCE_DIR / "datasource-management.md"
 OPERATIONS_AND_MAINTENANCE_PATH = REFERENCE_DIR / "operations-and-maintenance.md"
 SEMANTIC_SEARCH_PATH = REFERENCE_DIR / "semantic-search.md"
-INTELLIGENCE_QUERY_PATH = REFERENCE_DIR / "intelligence-query.md"
 
 
 def _read_text(path: Path) -> str:
@@ -60,7 +59,6 @@ def test_skill_paths_target_smart_news_files() -> None:
     assert DATASOURCE_MANAGEMENT_PATH == REFERENCE_DIR / "datasource-management.md"
     assert OPERATIONS_AND_MAINTENANCE_PATH == REFERENCE_DIR / "operations-and-maintenance.md"
     assert SEMANTIC_SEARCH_PATH == REFERENCE_DIR / "semantic-search.md"
-    assert INTELLIGENCE_QUERY_PATH == REFERENCE_DIR / "intelligence-query.md"
 
     for path in [
         PUBLISH_SCRIPT_PATH,
@@ -69,7 +67,6 @@ def test_skill_paths_target_smart_news_files() -> None:
         DATASOURCE_MANAGEMENT_PATH,
         OPERATIONS_AND_MAINTENANCE_PATH,
         SEMANTIC_SEARCH_PATH,
-        INTELLIGENCE_QUERY_PATH,
     ]:
         assert path.exists(), f"Missing shipped skill file: {path}"
 
@@ -80,7 +77,7 @@ def test_skill_requires_frontmatter_required_sections_and_reference_links() -> N
     assert frontmatter.get("name") == "smart-news"
     expected_description = (
         "Use when calling the Crypto News Analyzer HTTP API for async analysis jobs, "
-        "semantic search, datasource management, intelligence operations, or health checks "
+        "semantic search, datasource management, or health checks "
         "from OpenClaw."
     )
     assert frontmatter.get("description") == expected_description
@@ -94,7 +91,6 @@ def test_skill_requires_frontmatter_required_sections_and_reference_links() -> N
         "Analyze Workflow",
         "Semantic Search",
         "Datasource Management",
-        "Intelligence Query (Topic-First)",
         "Telegram Webhook",
         "Endpoint Index",
         "Non-Goals",
@@ -106,7 +102,6 @@ def test_skill_requires_frontmatter_required_sections_and_reference_links() -> N
         "references/analyze-workflow.md",
         "references/semantic-search.md",
         "references/datasource-management.md",
-        "references/intelligence-query.md",
         "references/operations-and-maintenance.md",
     ]:
         assert reference in body, f"Missing reference-file pointer: {reference}"
@@ -128,15 +123,6 @@ def test_skill_endpoint_index_lists_only_supported_live_http_routes() -> None:
         "GET /datasources",
         "DELETE /datasources/{id}",
         "POST /telegram/webhook",
-        "POST /intelligence/topics",
-        "POST /intelligence/topics/{id}/revise",
-        "PUT /intelligence/topics/{id}/prompt",
-        "POST /intelligence/topics/{id}/confirm",
-        "GET /intelligence/topics",
-        "GET /intelligence/topics/{id}",
-        "POST /intelligence/topics/{id}/archive",
-        "GET /intelligence/topics/{id}/runs",
-        "GET /intelligence/topic-runs",
     ]:
         assert endpoint in endpoint_index, f"Missing supported endpoint: {endpoint}"
 
@@ -260,7 +246,7 @@ def test_skill_semantic_search_section_covers_async_contract_constraints_and_dep
         "PostgreSQL-only",
         "`503`",
         "query_planning_enabled",
-        "200 unique items",
+        "200 unique news items",
         "`OPENAI_API_KEY`",
         "`KIMI_API_KEY` or `GROK_API_KEY`",
     ]:
@@ -287,29 +273,6 @@ def test_skill_datasource_management_covers_crud_tags_and_redaction_rules() -> N
         assert expected in datasource_management, f"Missing datasource contract: {expected}"
 
 
-def test_skill_intelligence_query_section_covers_current_routes_and_state() -> None:
-    _frontmatter, body = _split_frontmatter(_read_text(SKILL_PATH))
-    intelligence_query = _section(body, "Intelligence Query (Topic-First)")
-
-    for expected in [
-        "All intelligence routes require Bearer auth",
-        "`POST /intelligence/topics`",
-        "`POST /intelligence/topics/{topic_id}/revise`",
-        "`PUT /intelligence/topics/{topic_id}/prompt`",
-        "`POST /intelligence/topics/{topic_id}/confirm`",
-        "`GET /intelligence/topics`",
-        "`GET /intelligence/topics/{topic_id}`",
-        "`POST /intelligence/topics/{topic_id}/archive`",
-        "`GET /intelligence/topics/{topic_id}/runs`",
-        "`GET /intelligence/topic-runs`",
-        "no async job/poll flow",
-        "`draft`",
-        "`active`",
-        "`archived`",
-        "Topics are the sole first-class intelligence objects",
-        "Finding merge is available through both the async HTTP endpoint and the Telegram `/topic_merge` command",
-    ]:
-        assert expected in intelligence_query, f"Missing intelligence API contract: {expected}"
 
 
 def test_skill_telegram_webhook_is_maintainer_oriented_integration_surface() -> None:
@@ -433,43 +396,16 @@ def test_semantic_search_reference_covers_async_contract_limits_and_backfill() -
         "SQLite is unsupported",
         "300 characters",
         "query_planning_enabled",
-        "200 unique items",
+        "200 unique news items",
         "`OPENAI_API_KEY`",
         "`KIMI_API_KEY` or `GROK_API_KEY`",
         "`/semantic_search <hours> <topic>`",
         "embedding-backfill",
         "`docs/SEMANTIC_SEARCH_API_GUIDE.md`",
-        "`tests/test_api_server_semantic_search.py`",
-        "`tests/test_semantic_search_contracts.py`",
+        "`tests/news/test_api_server_semantic_search.py`",
+        "`tests/shared/test_semantic_search_contracts.py`",
         "trust code and tests over prose",
     ]:
         assert expected in semantic_reference, f"Missing semantic reference contract: {expected}"
 
 
-def test_intelligence_query_reference_covers_current_routes_state_and_errors() -> None:
-    intelligence_reference = _read_text(INTELLIGENCE_QUERY_PATH)
-
-    for expected in [
-        "POST /intelligence/topics",
-        "POST /intelligence/topics/{topic_id}/revise",
-        "PUT /intelligence/topics/{topic_id}/prompt",
-        "POST /intelligence/topics/{topic_id}/confirm",
-        "GET /intelligence/topics",
-        "GET /intelligence/topics/{topic_id}",
-        "POST /intelligence/topics/{topic_id}/archive",
-        "GET /intelligence/topics/{topic_id}/runs",
-        "GET /intelligence/topic-runs",
-        "All endpoints require Bearer authentication",
-        "synchronous",
-        "`draft`",
-        "`active`",
-        "`archived`",
-        "Topics progress through states",
-        "Merge previews expire after 24 hours",
-        "Prompt lifecycle: create draft",
-        "`analysis-service` / `api-only` deployments",
-        "not available from `ingestion`",
-    ]:
-        assert (
-            expected in intelligence_reference
-        ), f"Missing intelligence reference contract: {expected}"

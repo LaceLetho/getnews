@@ -367,10 +367,7 @@ def register_builtin_sources() -> None:
 
     这个函数会在模块导入时自动调用，注册系统内置的数据源类型。
 
-    SHARED INFRASTRUCTURE — Registers crawlers for BOTH domains:
-      - NEWS: rss, x, rest_api  (DataSourcePurpose.NEWS, returns ContentItem)
-      - INTELLIGENCE: v2ex, telegram_group  (DataSourcePurpose.INTELLIGENCE, returns RawIntelligenceItem)
-    See DataSourcePurpose for domain gating.
+    Registers the built-in news crawlers: rss, x, and rest_api.
     """
     factory = get_data_source_factory()
 
@@ -386,14 +383,6 @@ def register_builtin_sources() -> None:
         # 注册REST API数据源
         from .rest_api_crawler import RESTAPICrawler
         factory.register_source("rest_api", RESTAPICrawler)
-
-        # 注册V2EX官方API数据源
-        from .v2ex_intelligence_crawler import V2EXIntelligenceCrawler  # pyright: ignore[reportMissingImports]
-        factory.register_source("v2ex", V2EXIntelligenceCrawler)
-
-        # 注册Telegram群组情报数据源
-        from .telegram_intelligence_crawler import TelegramIntelligenceCrawler
-        factory.register_source("telegram_group", TelegramIntelligenceCrawler)
 
     except ImportError as e:
         # 如果某些适配器还未实现，记录警告但不中断

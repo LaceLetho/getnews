@@ -388,8 +388,7 @@ def test_run_semantic_search_job_persists_completed_lifecycle(
             "subqueries": ["btc etf flows", "bitcoin etf inflows"],
             "keyword_queries": ["btc etf", "inflows"],
             "source_breakdown": {
-                "news": {"matched_count": 8, "retained_count": 4},
-                "intelligence": {"matched_count": 4, "retained_count": 2},
+                "news": {"matched_count": 12, "retained_count": 6},
             },
         }
     )
@@ -432,8 +431,7 @@ def test_run_semantic_search_job_persists_completed_lifecycle(
         "time_window_hours": 4,
         "error": None,
         "source_breakdown": {
-            "news": {"matched_count": 8, "retained_count": 4},
-            "intelligence": {"matched_count": 4, "retained_count": 2},
+            "news": {"matched_count": 12, "retained_count": 6},
         },
     }
 

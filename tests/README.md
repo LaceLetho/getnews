@@ -1,6 +1,6 @@
-# Test Organization by Domain
+# Tests
 
-This directory contains tests organized by the dual-domain architecture.
+Tests cover news crawling, datasource management, analysis, semantic search, and shared storage.
 
 ## Directory Structure
 
@@ -11,14 +11,11 @@ tests/
 ├── helpers/             # Test helper utilities
 ├── integration/         # Integration tests
 ├── telegram-multi-user-authorization/
-├── news/               # News domain tests
-├── intelligence/       # Intelligence domain tests
-└── shared/             # Shared infrastructure tests
+├── news/               # News crawling, analysis, and semantic search
+└── shared/             # Storage, config, datasources, and runtime
 ```
 
-## Domain Groupings
-
-### News Domain (`tests/news/`)
+## News (`tests/news/`)
 
 Tests for RSS/X/REST crawling, LLM analysis, structured reports, and semantic search.
 
@@ -34,33 +31,9 @@ Tests for RSS/X/REST crawling, LLM analysis, structured reports, and semantic se
 - `test_semantic_search_service.py` - Semantic search service
 - `test_category_parser.py` - Category parsing
 
-### Intelligence Domain (`tests/intelligence/`)
+### Shared (`tests/shared/`)
 
-Tests for Telegram/V2EX collection, topic research pipeline, and AI prompt lifecycle.
-
-- `test_intelligence_telegram_commands.py` - Intelligence Telegram commands
-- `test_intelligence_ttl.py` - TTL management
-- `test_intelligence_models.py` - Intelligence domain models
-- `test_intelligence_repositories.py` - Repository implementations
-- `test_intelligence_extraction.py` - Entry extraction
-- `test_intelligence_semantic_search.py` - Intelligence semantic search
-- `test_intelligence_security_guardrails.py` - Security checks
-- `test_intelligence_api.py` - Intelligence REST API
-- `test_intelligence_ingestion_runtime.py` - Intelligence ingestion runtime
-- `test_intelligence_datasource_payloads.py` - Datasource payloads
-- `test_intelligence_config.py` - Intelligence configuration
-- `test_intelligence_v2ex_collector.py` - V2EX collector
-- `test_intelligence_telegram_collector.py` - Telegram collector
-- `test_topic_prompt_workflow.py` - Topic prompt workflow
-- `test_topic_research_scheduler.py` - Topic research scheduler
-- `test_topic_findings_telegram.py` - Topic findings Telegram delivery
-- `test_topic_findings_api.py` - Topic findings API
-- `test_raw_message_retention.py` - Raw message retention
-- `test_intelligence_merge.py` - Finding merge operations
-
-### Shared Infrastructure (`tests/shared/`)
-
-Tests for shared components used by both domains: config, storage, data sources, execution coordinator, cache, etc.
+Tests for config, storage, data sources, the execution coordinator, and cache.
 
 - `test_data_source_factory.py` - DataSource factory
 - `test_config_manager.py` - ConfigManager

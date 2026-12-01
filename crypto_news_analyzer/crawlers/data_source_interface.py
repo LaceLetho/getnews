@@ -3,21 +3,15 @@
 
 定义所有数据源必须实现的统一接口，支持插件化架构。
 
-SHARED CRAWLER INTERFACE — Implemented by both NEWS crawlers (returning
-ContentItem: rss, x, rest_api) and INTELLIGENCE crawlers (returning
-RawIntelligenceItem: v2ex, telegram_group). See boundary rules in AGENTS.md.
+News crawlers (rss, x, rest_api) return ContentItem.
 """
 
 from abc import ABC, abstractmethod
-from typing import Dict, List, Any, Sequence, Union
+from typing import Dict, List, Any, Sequence
 
 from ..models import ContentItem
-from ..domain.models import RawIntelligenceItem
 
-# Union alias for crawler return values. Using Sequence (covariant) to allow
-# implementations to return List[ContentItem] or List[RawIntelligenceItem].
-# News crawlers return ContentItem; intelligence crawlers return RawIntelligenceItem.
-CrawlItem = Union[ContentItem, RawIntelligenceItem]
+CrawlItem = ContentItem
 
 
 class DataSourceInterface(ABC):
@@ -26,11 +20,7 @@ class DataSourceInterface(ABC):
 
     所有数据源爬取器必须实现此接口，以确保系统的一致性和可扩展性。
 
-    IMPORTANT: crawlers are split into two bounded contexts with different return types:
-    - NEWS crawlers (rss, x, rest_api): crawl() returns List[ContentItem]
-    - INTELLIGENCE crawlers (telegram_group, v2ex): crawl() returns List[RawIntelligenceItem]
-
-    Subclasses MUST document their return type in their own crawl() signature.
+    News crawlers (rss, x, rest_api) return a sequence of ContentItem.
     """
 
     @abstractmethod
@@ -49,14 +39,11 @@ class DataSourceInterface(ABC):
         """
         爬取数据源内容
 
-        NEWS crawlers return Sequence[ContentItem].
-        INTELLIGENCE crawlers return Sequence[RawIntelligenceItem].
-
         Args:
             config: 数据源配置
 
         Returns:
-            Sequence[CrawlItem]: 爬取到的内容项列表（ContentItem 或 RawIntelligenceItem）
+            Sequence[ContentItem]: 爬取到的新闻内容
 
         Raises:
             CrawlError: 爬取失败时抛出

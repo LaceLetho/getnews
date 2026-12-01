@@ -76,7 +76,7 @@ class SemanticSearchReportBuilder:
             time_window_hours=time_window_hours,
             matched_count=0,
             retained_count=0,
-            signal_blocks=["统一搜索未找到任何 News 或 Intelligence 匹配结果。"],
+            signal_blocks=["统一搜索未找到匹配的新闻。"],
             no_match=True,
         )
 

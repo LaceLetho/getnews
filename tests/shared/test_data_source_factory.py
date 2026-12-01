@@ -18,7 +18,6 @@ from crypto_news_analyzer.crawlers import (
     RESTAPICrawler,
     RSSCrawlerAdapter,
     XCrawlerAdapter,
-    V2EXIntelligenceCrawler,
 )
 from crypto_news_analyzer.models import ContentItem, create_content_item_from_raw
 
@@ -301,7 +300,6 @@ class TestGlobalFactory:
         assert "rss" in available_types
         assert "x" in available_types
         assert "rest_api" in available_types
-        assert "v2ex" in available_types
     
     def test_builtin_source_creation(self):
         """测试创建内置数据源"""
@@ -321,10 +319,6 @@ class TestGlobalFactory:
         api_source = factory.create_source("rest_api", time_window_hours=24)
         assert isinstance(api_source, RESTAPICrawler)
         api_source.cleanup()
-
-        v2ex_source = factory.create_source("v2ex", time_window_hours=24)
-        assert isinstance(v2ex_source, V2EXIntelligenceCrawler)
-        v2ex_source.cleanup()
 
 
 class TestDataSourceInterface:

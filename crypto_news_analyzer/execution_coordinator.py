@@ -25,7 +25,6 @@ from dataclasses import dataclass, asdict
 from enum import Enum
 import json
 import traceback
-from types import SimpleNamespace
 
 from .config.manager import ConfigManager
 from .config.llm_registry import (
@@ -45,7 +44,6 @@ from .models import (
     CrawlResult,
     AnalysisResult,
     TelegramCommandConfig,
-    DEFAULT_INTELLIGENCE_MAX_TOKENS,
 )
 from .utils.errors import ErrorRecoveryManager
 
@@ -151,9 +149,6 @@ class MainController:
         self.cache_repository: Optional[Any] = None
         self.datasource_repository: Optional[Any] = None
         self.semantic_search_repository: Optional[Any] = None
-        self.intelligence_repository: Optional[Any] = None
-        self._intelligence_pipeline: Optional[Any] = None
-        self._topic_research_scheduler: Optional[Any] = None
 
         # 执行状态管理
         self.current_execution: Optional[ExecutionInfo] = None
@@ -434,7 +429,6 @@ class MainController:
             self.telegram_sender = None
             self.command_handler = None
             self.market_snapshot_service = None
-            self._initialize_intelligence_pipeline_for_ingestion()
 
             self._initialized = True
             self.logger.info("摄取服务组件初始化完成（ingestion-only）")
@@ -476,7 +470,6 @@ class MainController:
         self.content_repository = self._repositories["content"]
         self.cache_repository = self._repositories["cache"]
         self.semantic_search_repository = self._repositories.get("semantic_search")
-        self.intelligence_repository = self._repositories.get("intelligence")
         self.logger.info("Repository初始化完成（存储边界已提取）")
 
         self._initialize_embedding_service()
@@ -503,144 +496,6 @@ class MainController:
         # 内置数据源已在模块导入时自动注册（见 crawlers/__init__.py）
         return config_data
 
-    def _initialize_intelligence_pipeline_for_ingestion(self) -> None:
-        self._intelligence_pipeline = None
-        self._topic_research_scheduler = None
-        self.topic_service = None
-        if self.config_manager is None:
-            raise ValueError("配置管理器未初始化")
-
-        intelligence_config_payload = dict(
-            self.config_manager.config_data.get("intelligence_collection", {})
-        )
-        if not intelligence_config_payload:
-            self.logger.info("智能采集配置未启用，跳过IntelligencePipeline初始化")
-            return
-
-        if self.intelligence_repository is None or self.datasource_repository is None:
-            raise ValueError("智能采集仓储未初始化")
-
-        from .intelligence.pipeline import IntelligencePipeline
-
-        intelligence_config = self.config_manager.get_intelligence_config()
-        setattr(self.intelligence_repository, "datasource_repository", self.datasource_repository)
-
-        self._intelligence_pipeline = IntelligencePipeline(
-            data_source_factory=get_data_source_factory(),
-            intelligence_repository=self.intelligence_repository,
-            extractor=SimpleNamespace(config=intelligence_config),
-            merge_engine=None,
-        )
-        self.logger.info("IntelligencePipeline初始化完成（ingestion-only）")
-
-        # --- Wire TopicResearchScheduler for ingestion-only topic research ---
-        self._topic_research_scheduler = self._build_topic_research_scheduler(intelligence_config)
-
-    def _build_topic_research_scheduler(self, intelligence_config: Any) -> Optional[Any]:
-        try:
-            extraction_config = getattr(intelligence_config, "extraction", None)
-            if extraction_config is None:
-                self.logger.warning(
-                    "Intelligence extraction config missing, skipping topic research scheduler"
-                )
-                return None
-
-            topic_research_payload: Dict[str, Any] = {}
-            if self.config_manager is not None:
-                topic_research_payload = dict(
-                    self.config_manager.config_data.get("intelligence_collection", {}).get(
-                        "topic_research", {}
-                    )
-                    or {}
-                )
-
-            if topic_research_payload.get("enabled") is False:
-                self.logger.info("Topic research scheduler disabled by configuration")
-                return None
-
-            topic_model_payload = dict(topic_research_payload.get("model") or {})
-            provider = topic_model_payload.get(
-                "provider", getattr(extraction_config, "provider", "opencode-go")
-            )
-            model_name = topic_model_payload.get(
-                "name",
-                topic_model_payload.get(
-                    "model", getattr(extraction_config, "model_name", "deepseek-v4-pro")
-                ),
-            )
-            model_options = dict(topic_model_payload.get("options") or {})
-            thinking_level = model_options.get(
-                "thinking_level", getattr(extraction_config, "thinking_level", None)
-            )
-            if thinking_level:
-                model_options["thinking_level"] = thinking_level
-
-            from .config.llm_registry import ModelConfig
-
-            runtime = resolve_model_runtime(
-                ModelConfig(
-                    provider=provider,
-                    name=model_name,
-                    options=model_options,
-                )
-            )
-
-            api_key = os.getenv("OPENCODE_API_KEY", "").strip()
-            if not api_key:
-                self.logger.warning(
-                    "OPENCODE_API_KEY not set, topic research scheduler unavailable"
-                )
-                return None
-
-            try:
-                from openai import OpenAI
-            except ImportError:
-                self.logger.warning(
-                    "openai package not installed, topic research scheduler unavailable"
-                )
-                return None
-
-            llm_client = OpenAI(
-                api_key=api_key,
-                base_url=runtime.provider.base_url,
-            )
-
-            from .intelligence.topic_research import TopicResearchScheduler
-
-            scheduler = TopicResearchScheduler(
-                intelligence_repository=self.intelligence_repository,
-                llm_client=llm_client,
-                model_name=runtime.name,
-                raw_item_limit=int(topic_research_payload.get("raw_item_limit", 400)),
-                max_chunk_chars=int(topic_research_payload.get("max_chunk_chars", 50000)),
-                temperature=getattr(extraction_config, "temperature", None),
-                max_tokens=int(getattr(extraction_config, "max_tokens", DEFAULT_INTELLIGENCE_MAX_TOKENS)),
-                extra_body=self._build_topic_research_extra_body(runtime),
-                config=dict(self.config_manager.config_data) if self.config_manager else None,
-            )
-            self.logger.info(
-                "TopicResearchScheduler initialized "
-                "(provider=%s, model=%s, raw_item_limit=%s, max_chunk_chars=%s)",
-                provider,
-                runtime.name,
-                scheduler.raw_item_limit,
-                scheduler.max_chunk_chars,
-            )
-            return scheduler
-        except Exception as e:
-            self.logger.warning("Failed to build topic research scheduler: %s", e)
-            return None
-
-    @staticmethod
-    def _build_topic_research_extra_body(runtime: Any) -> Optional[Dict[str, Any]]:
-        options = getattr(runtime, "options", {}) or {}
-        thinking_level = options.get("thinking_level")
-        if not thinking_level:
-            return None
-        thinking_type = thinking_level
-        if runtime.provider_name == "opencode-go" and runtime.name == "deepseek-v4-pro":
-            thinking_type = "disabled" if thinking_level == "disabled" else "enabled"
-        return {"thinking": {"type": thinking_type}}
 
     def _initialize_embedding_service(self) -> None:
         if self.config_manager is None or self.data_manager is None:
@@ -2154,23 +2009,6 @@ class MainController:
             # 执行爬取阶段
             time_window_hours = self.config_manager.get_time_window_hours()
             crawl_result = self._execute_crawling_stage(time_window_hours)
-            if crawl_result["success"] and self._intelligence_pipeline is not None:
-                intelligence_result = self._intelligence_pipeline.run_intelligence_collection_once()
-                crawl_result["intelligence_result"] = intelligence_result
-                if intelligence_result.get("errors"):
-                    self.logger.warning(
-                        "智能采集完成但存在错误: %s",
-                        "; ".join(intelligence_result.get("errors", [])),
-                    )
-
-                if self._topic_research_scheduler is not None:
-                    try:
-                        self.logger.info("开始执行 Topic Research Scheduler...")
-                        completed = self._topic_research_scheduler.run_scheduled_topic_research()
-                        self.logger.info("Topic research 完成，成功研究了 %d 个主题", completed)
-                        crawl_result["topic_research_completed"] = completed
-                    except Exception as exc:
-                        self.logger.warning("Topic research 执行失败: %s", exc)
 
             # 更新执行状态
             end_time = datetime.now()

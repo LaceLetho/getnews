@@ -218,27 +218,11 @@ class SemanticSearchService:
         ranked_matches: Sequence[SemanticSearchMatch],
         retained_matches: Sequence[SemanticSearchMatch],
     ) -> Dict[str, Dict[str, int]]:
-        matched_news = 0
-        matched_intel = 0
-        for match in ranked_matches:
-            domain = getattr(match.item, "source_domain", "news")
-            if domain == "intelligence":
-                matched_intel += 1
-            else:
-                matched_news += 1
-
-        retained_news = 0
-        retained_intel = 0
-        for match in retained_matches:
-            domain = getattr(match.item, "source_domain", "news")
-            if domain == "intelligence":
-                retained_intel += 1
-            else:
-                retained_news += 1
-
         return {
-            "news": {"matched_count": matched_news, "retained_count": retained_news},
-            "intelligence": {"matched_count": matched_intel, "retained_count": retained_intel},
+            "news": {
+                "matched_count": len(ranked_matches),
+                "retained_count": len(retained_matches),
+            }
         }
 
     def _validate_request(self, *, query: str, time_window_hours: int) -> str:
@@ -587,11 +571,7 @@ class SemanticSearchService:
             item = match.item
             publish_time = item.published_at if hasattr(item, "published_at") else item.publish_time
             if publish_time is None:
-                # Intelligence items may lack published_at; use collected_at as fallback
-                if hasattr(item, "collected_at") and item.collected_at is not None:
-                    publish_time = item.collected_at
-                else:
-                    return datetime.min.replace(tzinfo=timezone.utc)
+                return datetime.min.replace(tzinfo=timezone.utc)
             publish_time = cast(datetime, publish_time)
             if publish_time.tzinfo is None:
                 return publish_time.replace(tzinfo=timezone.utc)
@@ -713,17 +693,13 @@ class SemanticSearchService:
     def _build_unified_batch_item_lines(
         self, index: int, match: SemanticSearchMatch, item: Any
     ) -> List[str]:
-        domain_label = "[News]" if item.source_domain == "news" else "[Intelligence]"
         title = item.title or "无标题"
         excerpt = self._truncate_prompt_field(item.content_excerpt)
-        publish_time = item.published_at or item.collected_at
+        publish_time = item.published_at
         time_str = publish_time.isoformat() if publish_time else "无时间"
-        if item.source_domain == "news":
-            source_line = f"{item.source_name} | {title} | {item.url or 'no url'}"
-        else:
-            source_line = f"{item.source_type} | {title} | {item.url or 'no url'}"
+        source_line = f"{item.source_name} | {title} | {item.url or 'no url'}"
         return [
-            f"[{index}] {domain_label} {source_line}",
+            f"[{index}] [News] {source_line}",
             f"[{index}] 内容: {excerpt}",
             f"[{index}] 发布时间: {time_str}",
             f"[{index}] 相似度: {match.best_similarity:.4f}",

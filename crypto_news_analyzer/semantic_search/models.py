@@ -9,7 +9,7 @@ from typing import Optional
 
 @dataclass
 class UnifiedSemanticSearchHit:
-    """A search hit from either the News or Intelligence domain."""
+    """A semantic search hit from crawled news content."""
 
     hit_key: str
     source_domain: str

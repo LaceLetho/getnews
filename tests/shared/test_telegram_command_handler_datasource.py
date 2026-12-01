@@ -13,7 +13,6 @@ from crypto_news_analyzer.domain.models import (
     DataSource,
     DataSourceAlreadyExistsError,
     DataSourceInUseError,
-    DataSourceTopicAssociationError,
 )
 from crypto_news_analyzer.models import TelegramCommandConfig
 from crypto_news_analyzer.reporters.telegram_command_handler import TelegramCommandHandler
@@ -460,38 +459,6 @@ async def test_datasource_delete_returns_conflict_when_active_ingestion_job_exis
 
 
 @pytest.mark.asyncio
-async def test_datasource_delete_returns_topic_association_conflict() -> None:
-    handler = _create_handler()
-    repository = _DataSourceRepositoryStub(
-        [
-            DataSource(
-                id="ds-456",
-                purpose="intelligence",
-                source_type="telegram_group",
-                name="TradingGroup",
-                config_payload={"chat_id": "-1001234567890"},
-            )
-        ],
-        delete_error=DataSourceTopicAssociationError(
-            datasource_id="ds-456",
-            topic_count=2,
-        ),
-    )
-    handler.execution_coordinator.datasource_repository = repository
-    update, message = _create_mock_update("123456789", "tester", "private", "123456789")
-    context = Mock(spec=ContextTypes.DEFAULT_TYPE)
-    context.args = ["ds-456"]
-
-    await handler._handle_datasource_delete_command(update, context)
-
-    message.reply_text.assert_called_once_with(
-        "⚠️ 删除冲突\n\n"
-        "数据源 ID ds-456 当前不能删除，因为已关联到 2 个主题。\n"
-        "请先使用 /topic_sources_remove 解除关联。"
-    )
-
-
-@pytest.mark.asyncio
 async def test_datasource_add_rss_saves_valid_json_payload_and_returns_created_summary() -> None:
     handler = _create_handler()
     repository = _DataSourceRepositoryStub([])
@@ -585,7 +552,7 @@ async def test_datasource_add_rss_rejects_missing_json_with_single_syntax_error(
     message.reply_text.assert_called_once()
     response = message.reply_text.call_args.args[0]
     assert response.startswith("❌ 参数错误\n\n请输入 /datasource_add 后紧跟单个 JSON 对象。")
-    assert '"purpose":"news|intelligence"' in response
+    assert '"purpose":"news"' in response
     assert "输入 /help 查看示例。" in response
 
 
