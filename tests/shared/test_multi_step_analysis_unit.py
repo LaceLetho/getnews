@@ -117,6 +117,24 @@ def mock_analysis_results():
 # ============================================================================
 
 class TestMarketSnapshotCaching:
+    def test_grok_snapshot_request_enables_web_and_x_search(self):
+        service = MarketSnapshotService(
+            market_model_config={"provider": "grok", "name": "grok-4.7-latest"},
+            provider_credentials={"grok": "test-key"},
+            mock_mode=False,
+        )
+        response = Mock()
+        response.output = []
+        service.client = Mock()
+        service.client.responses.create.return_value = response
+
+        service._get_snapshot_from_grok("prompt")
+
+        kwargs = service.client.responses.create.call_args.kwargs
+        tool_types = [tool["type"] for tool in kwargs["tools"]]
+        assert tool_types == ["web_search", "x_search"]
+        assert kwargs["reasoning"] == {"effort": "high"}
+        assert kwargs["model"] == "grok-4.7-latest"
     """测试市场快照获取和缓存机制"""
     
     def test_get_market_snapshot_mock_mode(self, temp_cache_dir):

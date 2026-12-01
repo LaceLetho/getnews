@@ -557,6 +557,7 @@ class MainController:
             "grok": getattr(auth_config, "GROK_API_KEY", ""),
             "kimi": getattr(auth_config, "KIMI_API_KEY", ""),
             "opencode-go": getattr(auth_config, "OPENCODE_API_KEY", ""),
+            "deepseek": getattr(auth_config, "DEEPSEEK_API_KEY", ""),
         }
 
         from .semantic_search.service import SemanticSearchService

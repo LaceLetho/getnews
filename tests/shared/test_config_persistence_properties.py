@@ -13,21 +13,17 @@ import json
 from hypothesis import given, strategies as st, assume, settings
 from typing import Dict, Any
 
-from crypto_news_analyzer.config.llm_registry import MODELS
+from crypto_news_analyzer.config.llm_registry import PROVIDERS
 from crypto_news_analyzer.config.manager import ConfigManager
 
 
 VALID_MODEL_CONFIGS = [
-    {"provider": provider, "name": model_name, "options": {}}
-    for provider, models in MODELS.items()
-    for model_name in models
+    {"provider": provider, "name": "example-model", "options": {}}
+    for provider in PROVIDERS
 ]
 
 VALID_MARKET_MODEL_CONFIGS = [
-    {"provider": provider, "name": model_name, "options": {}}
-    for provider, models in MODELS.items()
-    for model_name in models
-    if provider != "opencode-go"
+    {"provider": "grok", "name": "grok-4.7-latest", "options": {}},
 ]
 
 

@@ -526,6 +526,60 @@ class TestValidationResult:
         assert len(result.warnings) == 1
 
 
+class TestDeepSeekWebSearch:
+    def test_force_structured_response_declares_server_web_search(self):
+        manager = StructuredOutputManager()
+        payload = {
+            "results": [
+                {
+                    "time": "Wed, 25 Mar 2026 17:36:34 +0800",
+                    "category": "BlackSwan",
+                    "weight_score": 78,
+                    "title": "标题",
+                    "body": "正文",
+                    "source": "https://example.com",
+                    "related_sources": ["https://example.com/detail"],
+                }
+            ]
+        }
+        message = SimpleNamespace(
+            content=json.dumps(payload, ensure_ascii=False),
+            reasoning_content=None,
+            tool_calls=None,
+        )
+        create_mock = Mock(
+            return_value=SimpleNamespace(
+                choices=[SimpleNamespace(message=message)],
+                usage=SimpleNamespace(
+                    prompt_tokens=3,
+                    completion_tokens=2,
+                    total_tokens=5,
+                    cached_tokens=0,
+                ),
+            )
+        )
+        llm_client = SimpleNamespace(
+            _provider="deepseek",
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create_mock)),
+        )
+
+        result = manager.force_structured_response(
+            llm_client=llm_client,
+            messages=[{"role": "user", "content": "analyze"}],
+            model="deepseek-flash",
+            temperature=0.2,
+            batch_mode=True,
+            enable_web_search=True,
+            extra_body={"reasoning_effort": "high"},
+        )
+
+        assert isinstance(result, BatchAnalysisResult)
+        call_kwargs = create_mock.call_args.kwargs
+        assert call_kwargs["tools"] == [{"type": "deepseek_web_search"}]
+        assert call_kwargs["reasoning_effort"] == "high"
+        assert "response_format" not in call_kwargs
+
+
 class TestKimiIntegration:
     """测试Kimi模型集成相关功能"""
 
@@ -607,6 +661,7 @@ class TestKimiIntegration:
         second_call_kwargs = create_mock.call_args_list[1].kwargs
         first_call_kwargs = create_mock.call_args_list[0].kwargs
         assert first_call_kwargs["response_format"] == {"type": "json_object"}
+        assert first_call_kwargs["extra_body"] == {"thinking": {"type": "high"}}
         assert second_call_kwargs["response_format"] == {"type": "json_object"}
         assert second_call_kwargs["tools"][0]["function"]["name"] == "$web_search"
         assert second_call_kwargs["messages"][-1]["role"] == "tool"

@@ -117,19 +117,8 @@ class ProviderRecord:
     base_url: str
     default_headers: Mapping[str, str]
     client_class: str
+    web_search: str = "none"
     conversation_header_name: Optional[str] = None
-
-
-@dataclass(frozen=True)
-class ModelRecord:
-    """Static model metadata."""
-
-    provider: str
-    name: str
-    supports_web_search: bool
-    supports_x_search: bool
-    supports_thinking_level: bool
-    supports_responses_api: bool
 
 
 @dataclass(frozen=True)
@@ -138,7 +127,6 @@ class ResolvedModelRuntime:
 
     config: ModelConfig
     provider: ProviderRecord
-    model: ModelRecord
 
     @property
     def provider_name(self) -> str:
@@ -146,7 +134,7 @@ class ResolvedModelRuntime:
 
     @property
     def name(self) -> str:
-        return self.model.name
+        return self.config.name
 
     @property
     def options(self) -> Dict[str, Any]:
@@ -173,6 +161,7 @@ PROVIDERS: Dict[str, ProviderRecord] = {
         base_url="https://api.kimi.com/coding/v1",
         default_headers={"User-Agent": "claude-code/1.0"},
         client_class="openai.OpenAI",
+        web_search="kimi",
     ),
     "grok": ProviderRecord(
         name="grok",
@@ -180,6 +169,7 @@ PROVIDERS: Dict[str, ProviderRecord] = {
         base_url="https://api.x.ai/v1",
         default_headers={"x-grok-conv-id": "<conversation-id>"},
         client_class="openai.OpenAI",
+        web_search="grok",
         conversation_header_name="x-grok-conv-id",
     ),
     "opencode-go": ProviderRecord(
@@ -188,112 +178,16 @@ PROVIDERS: Dict[str, ProviderRecord] = {
         base_url="https://opencode.ai/zen/go/v1",
         default_headers={"User-Agent": "opencode-go-client/1.0"},
         client_class="openai.OpenAI",
+        web_search="none",
     ),
-}
-
-MODELS: Dict[str, Dict[str, ModelRecord]] = {
-    "kimi": {
-        "kimi-k2.5": ModelRecord(
-            provider="kimi",
-            name="kimi-k2.5",
-            supports_web_search=True,
-            supports_x_search=False,
-            supports_thinking_level=True,
-            supports_responses_api=False,
-        ),
-        "kimi-k2-turbo-preview": ModelRecord(
-            provider="kimi",
-            name="kimi-k2-turbo-preview",
-            supports_web_search=True,
-            supports_x_search=False,
-            supports_thinking_level=False,
-            supports_responses_api=False,
-        ),
-        "kimi-k2-thinking-turbo": ModelRecord(
-            provider="kimi",
-            name="kimi-k2-thinking-turbo",
-            supports_web_search=True,
-            supports_x_search=False,
-            supports_thinking_level=False,
-            supports_responses_api=False,
-        ),
-    },
-    "grok": {
-        "grok-4-1-fast-reasoning": ModelRecord(
-            provider="grok",
-            name="grok-4-1-fast-reasoning",
-            supports_web_search=True,
-            supports_x_search=True,
-            supports_thinking_level=False,
-            supports_responses_api=True,
-        ),
-        "grok-4-1-fast-non-reasoning": ModelRecord(
-            provider="grok",
-            name="grok-4-1-fast-non-reasoning",
-            supports_web_search=True,
-            supports_x_search=True,
-            supports_thinking_level=False,
-            supports_responses_api=True,
-        ),
-        "grok-4.20-reasoning": ModelRecord(
-            provider="grok",
-            name="grok-4.20-reasoning",
-            supports_web_search=True,
-            supports_x_search=True,
-            supports_thinking_level=False,
-            supports_responses_api=True,
-        ),
-        "grok-4.20-non-reasoning": ModelRecord(
-            provider="grok",
-            name="grok-4.20-non-reasoning",
-            supports_web_search=True,
-            supports_x_search=True,
-            supports_thinking_level=False,
-            supports_responses_api=True,
-        ),
-    },
-    "opencode-go": {
-        "glm-5.1": ModelRecord(
-            provider="opencode-go",
-            name="glm-5.1",
-            supports_web_search=False,
-            supports_x_search=False,
-            supports_thinking_level=False,
-            supports_responses_api=False,
-        ),
-        "kimi-k2.5": ModelRecord(
-            provider="opencode-go",
-            name="kimi-k2.5",
-            supports_web_search=False,
-            supports_x_search=False,
-            supports_thinking_level=False,
-            supports_responses_api=False,
-        ),
-        "mimo-v2-pro": ModelRecord(
-            provider="opencode-go",
-            name="mimo-v2-pro",
-            supports_web_search=False,
-            supports_x_search=False,
-            supports_thinking_level=False,
-            supports_responses_api=False,
-        ),
-        "deepseek-v4-pro": ModelRecord(
-            provider="opencode-go",
-            name="deepseek-v4-pro",
-            supports_web_search=False,
-            supports_x_search=False,
-            supports_thinking_level=True,
-            supports_responses_api=False,
-        ),
-        "deepseek-v4-flash": ModelRecord(
-            provider="opencode-go",
-            name="deepseek-v4-flash",
-            supports_web_search=False,
-            supports_x_search=False,
-            supports_thinking_level=True,
-            supports_responses_api=False,
-        ),
-    },
+    "deepseek": ProviderRecord(
+        name="deepseek",
+        env_var="DEEPSEEK_API_KEY",
+        base_url="https://api.deepseek.com",
+        default_headers={},
+        client_class="openai.OpenAI",
+        web_search="deepseek",
+    ),
 }
 
 
@@ -308,20 +202,18 @@ def get_provider_record(provider: str) -> ProviderRecord:
     return record
 
 
-def get_model_record(provider: str, model_name: str) -> ModelRecord:
-    normalized_name = (model_name or "").strip()
-    if normalized_name in LEGACY_MODEL_MIGRATIONS:
-        raise LLMRegistryError(LEGACY_MODEL_MIGRATIONS[normalized_name])
+def build_thinking_request_fields(provider: str, thinking_level: str) -> Dict[str, Any]:
+    """Map a config thinking level onto the provider's request fields."""
 
-    provider_record = get_provider_record(provider)
-    model_record = MODELS[provider_record.name].get(normalized_name)
-    if model_record is None:
-        supported = ", ".join(sorted(MODELS[provider_record.name]))
-        raise LLMRegistryError(
-            f"Unsupported model '{normalized_name}' for provider '{provider_record.name}'. "
-            f"Supported models: {supported}."
-        )
-    return model_record
+    level = thinking_level or ThinkingLevel.HIGH.value
+    if provider == "deepseek":
+        effort = "none" if level == ThinkingLevel.DISABLED.value else level
+        return {"reasoning_effort": effort}
+    if provider == "grok":
+        if level == ThinkingLevel.DISABLED.value:
+            return {}
+        return {"reasoning": {"effort": level}}
+    return {"thinking": {"type": level}}
 
 
 def validate_model_config(payload: Any, field_name: str) -> ModelConfig:
@@ -343,8 +235,12 @@ def validate_model_config(payload: Any, field_name: str) -> ModelConfig:
     if not isinstance(options, dict):
         raise LLMRegistryError(f"llm_config.{field_name}.options must be an object.")
 
+    normalized_name = str(name).strip() if isinstance(name, str) else ""
+    if normalized_name in LEGACY_MODEL_MIGRATIONS:
+        raise LLMRegistryError(f"llm_config.{field_name}: {LEGACY_MODEL_MIGRATIONS[normalized_name]}")
+
     try:
-        model_record = get_model_record(provider, name)
+        provider_record = get_provider_record(str(provider))
     except LLMRegistryError as exc:
         raise LLMRegistryError(f"llm_config.{field_name}: {exc}") from exc
 
@@ -355,25 +251,18 @@ def validate_model_config(payload: Any, field_name: str) -> ModelConfig:
         )
 
     normalized_options = dict(options)
-    thinking_level = normalized_options.get("thinking_level")
-    if thinking_level is not None:
-        try:
-            normalized_options["thinking_level"] = ThinkingLevel(thinking_level).value
-        except ValueError as exc:
-            supported_levels = ", ".join(THINKING_LEVEL_VALUES)
-            raise LLMRegistryError(
-                f"llm_config.{field_name}.options.thinking_level must be one of: {supported_levels}."
-            ) from exc
-
-        if not model_record.supports_thinking_level:
-            raise LLMRegistryError(
-                f"Model '{model_record.name}' does not support thinking_level. "
-                f"Remove llm_config.{field_name}.options.thinking_level or choose a supported model."
-            )
+    thinking_level = normalized_options.get("thinking_level", ThinkingLevel.HIGH.value)
+    try:
+        normalized_options["thinking_level"] = ThinkingLevel(thinking_level).value
+    except ValueError as exc:
+        supported_levels = ", ".join(THINKING_LEVEL_VALUES)
+        raise LLMRegistryError(
+            f"llm_config.{field_name}.options.thinking_level must be one of: {supported_levels}."
+        ) from exc
 
     return ModelConfig(
-        provider=model_record.provider,
-        name=model_record.name,
+        provider=provider_record.name,
+        name=normalized_name,
         options=normalized_options,
     )
 
@@ -402,10 +291,10 @@ def validate_llm_config_payload(payload: Any) -> LLMConfig:
     validated_market_model = validate_model_config(
         payload.get("market_model"), "market_model"
     )
-    if validated_market_model.provider == "opencode-go":
+    if validated_market_model.provider != "grok":
         raise LLMRegistryError(
-            "llm_config.market_model: OpenCode Go provider is not supported for market snapshots in "
-            "phase 1. Use 'kimi' or 'grok' for market_model instead."
+            "llm_config.market_model must use provider 'grok' so market snapshots can enable "
+            "web_search and x_search."
         )
 
     return LLMConfig(
@@ -434,11 +323,9 @@ def resolve_model_runtime(model_config: ModelConfig) -> ResolvedModelRuntime:
     """Resolve provider/model metadata for a validated model config."""
 
     provider_record = get_provider_record(model_config.provider)
-    model_record = get_model_record(model_config.provider, model_config.name)
     return ResolvedModelRuntime(
         config=model_config,
         provider=provider_record,
-        model=model_record,
     )
 
 
@@ -447,6 +334,5 @@ def registry_metadata() -> Dict[str, Any]:
 
     return {
         "providers": PROVIDERS,
-        "models": MODELS,
         "thinking_levels": THINKING_LEVEL_VALUES,
     }

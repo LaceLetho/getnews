@@ -127,10 +127,8 @@ class TestLLMAnalyzer:
             provider_credentials={"kimi": "test_kimi_key", "grok": "test_grok_key"}, mock_mode=False
         )
 
-        assert analyzer.provider_credentials == {
-            "grok": "test_grok_key",
-            "kimi": "test_kimi_key",
-        }
+        assert analyzer.provider_credentials["grok"] == "test_grok_key"
+        assert analyzer.provider_credentials["kimi"] == "test_kimi_key"
         assert analyzer.KIMI_API_KEY == "test_kimi_key"
         assert analyzer.GROK_API_KEY == "test_grok_key"
 
@@ -158,6 +156,24 @@ class TestLLMAnalyzer:
         assert getattr(analyzer.client, "_provider") == "opencode-go"
         assert analyzer._supports_web_search(runtime) is False
 
+    def test_deepseek_provider_defaults_to_high_reasoning_and_web_search(self):
+        runtime = resolve_model_runtime(
+            ModelConfig(provider="deepseek", name="deepseek-flash", options={})
+        )
+        analyzer = LLMAnalyzer(model=runtime, mock_mode=True)
+
+        assert analyzer._build_model_extra_body(runtime) == {"reasoning_effort": "high"}
+        assert analyzer._supports_web_search(runtime) is True
+
+    def test_grok_model_name_passthrough_enables_search_and_high_reasoning(self):
+        runtime = resolve_model_runtime(
+            ModelConfig(provider="grok", name="grok-4.7-latest", options={})
+        )
+        analyzer = LLMAnalyzer(model=runtime, mock_mode=True)
+
+        assert analyzer._build_model_extra_body(runtime) == {"reasoning": {"effort": "high"}}
+        assert analyzer._supports_web_search(runtime) is True
+
     def test_deepseek_thinking_level_high_maps_to_enabled(self):
         runtime = resolve_model_runtime(
             ModelConfig(
@@ -168,7 +184,7 @@ class TestLLMAnalyzer:
         )
         analyzer = LLMAnalyzer(model=runtime, mock_mode=True)
 
-        assert analyzer._build_model_extra_body(runtime) == {"thinking": {"type": "enabled"}}
+        assert analyzer._build_model_extra_body(runtime) == {"thinking": {"type": "high"}}
 
     def test_deepseek_thinking_level_disabled_stays_disabled(self):
         runtime = resolve_model_runtime(

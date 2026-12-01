@@ -141,7 +141,7 @@ TELEGRAM_AUTHORIZED_USERS=5844680524,@wingperp,@mcfangpy,@Huazero,@long0short
 
 ### LLM 配置
 
-模型配置在 `config.jsonc` 的 `llm_config` 字段中定义。环境变量仅用于提供 provider 的 API 密钥（`KIMI_API_KEY`、`GROK_API_KEY`）。
+模型配置在 `config.jsonc` 的 `llm_config` 字段中定义。环境变量只提供 provider 的 API 密钥。模型名会原样传给对应供应商，不需要改源码。
 
 **`llm_config` 结构：**
 
@@ -168,23 +168,19 @@ TELEGRAM_AUTHORIZED_USERS=5844680524,@wingperp,@mcfangpy,@Huazero,@long0short
 }
 ```
 
-**支持的 Provider 和模型：**
+**支持的 Provider：**
 
-- **kimi** (环境变量: `KIMI_API_KEY`)
-  - kimi-k2.5, kimi-k2-turbo-preview, kimi-k2-thinking-turbo
-- **grok** (环境变量: `GROK_API_KEY`)
-  - grok-4-1-fast-reasoning, grok-4-1-fast-non-reasoning, grok-4.20-reasoning, grok-4.20-non-reasoning
-- **opencode-go** (环境变量: `OPENCODE_API_KEY`)
-  - glm-5.1, kimi-k2.5, mimo-v2-pro
-  - **注意**: OpenCode Go 模型不支持 `market_model`，请使用 Kimi 或 Grok 作为市场快照模型
-  - **Phase 1 限制**: 仅支持这 3 个固定模型；`glm-5`、`mimo-v2-omni`、`minimax-m2.5`、`minimax-m2.7` 以及 `thinking_level` / search / responses API 等能力均不支持
+- **kimi** (`KIMI_API_KEY`)：默认开启 high 思考，并用内置 `$web_search`。模型返回工具调用后，客户端把参数原样回传。
+- **grok** (`GROK_API_KEY`)：默认开启 high 思考，并同时启用 `web_search` 和 `x_search`。`market_model` 必须使用 grok。
+- **deepseek** (`DEEPSEEK_API_KEY`)：默认 `reasoning_effort=high`，并声明服务端工具 `deepseek_web_search`。搜索在 DeepSeek 服务端执行。
+- **opencode-go** (`OPENCODE_API_KEY`)：默认开启 high 思考。该供应商没有联网搜索工具。不能用作 `market_model`。
 
 **配置字段说明：**
 
-- `model`: 主分析模型配置（必需）
+- `model`: 主分析模型配置（必需）。`name` 是供应商侧的模型 ID。
 - `fallback_models`: 备用模型列表，主模型失败时按顺序尝试（必需）
-- `market_model`: 市场快照专用模型（必需，建议使用 grok）
-- `options.thinking_level`: 可选，取值：disabled, low, medium, high, xhigh
+- `market_model`: 市场快照专用模型（必需，provider 必须是 grok）
+- `options.thinking_level`: 可选，取值：disabled, low, medium, high, xhigh。省略时按 high 发送。
 
 ### 4. 运行系统
 

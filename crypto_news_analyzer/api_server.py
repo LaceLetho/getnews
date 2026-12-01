@@ -676,6 +676,7 @@ def _build_semantic_search_service(controller: MainController) -> SemanticSearch
         "grok": getattr(auth_config, "GROK_API_KEY", ""),
         "kimi": getattr(auth_config, "KIMI_API_KEY", ""),
         "opencode-go": getattr(auth_config, "OPENCODE_API_KEY", ""),
+        "deepseek": getattr(auth_config, "DEEPSEEK_API_KEY", ""),
     }
 
     return SemanticSearchService.from_llm_config_payload(

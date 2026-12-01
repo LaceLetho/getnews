@@ -104,6 +104,7 @@ class MarketSnapshotService:
         self.provider_credentials = {
             "grok": os.getenv("GROK_API_KEY", "").strip(),
             "kimi": os.getenv("KIMI_API_KEY", "").strip(),
+            "deepseek": os.getenv("DEEPSEEK_API_KEY", "").strip(),
         }
         for provider, value in (provider_credentials or {}).items():
             self.provider_credentials[provider] = (value or "").strip()
@@ -406,6 +407,7 @@ class MarketSnapshotService:
                 "temperature": self.temperature,
                 "tools": tools,
                 "tool_choice": "required",
+                "reasoning": {"effort": "high"},
             }
             log_llm_request(
                 self.logger,
@@ -423,7 +425,9 @@ class MarketSnapshotService:
                     model=self.market_model_name,
                     input=json.dumps(messages, ensure_ascii=False),
                     temperature=self.temperature,
+                    tools=tools,
                     tool_choice="required",
+                    reasoning={"effort": "high"},
                 )
             log_llm_response(
                 self.logger,

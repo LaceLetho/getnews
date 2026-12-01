@@ -305,7 +305,6 @@ class StructuredOutputManager:
         # 如果启用web_search，根据provider类型选择不同的实现方式
         if enable_web_search:
             if provider == "kimi":
-                # Kimi 使用标准 function calling
                 return self._force_with_kimi_web_search(
                     llm_client,
                     messages,
@@ -314,10 +313,10 @@ class StructuredOutputManager:
                     batch_mode,
                     conversation_id,
                     usage_callback,
+                    extra_body=extra_body,
                 )
-            else:
-                # Grok 使用 responses.parse() API
-                return self._force_with_web_search(
+            if provider == "deepseek":
+                return self._force_with_deepseek_web_search(
                     llm_client,
                     messages,
                     model,
@@ -325,7 +324,18 @@ class StructuredOutputManager:
                     batch_mode,
                     conversation_id,
                     usage_callback,
+                    extra_body=extra_body,
                 )
+            return self._force_with_web_search(
+                llm_client,
+                messages,
+                model,
+                temperature,
+                batch_mode,
+                conversation_id,
+                usage_callback,
+                extra_body=extra_body,
+            )
 
         if provider == "opencode-go":
             logger.info("检测到 opencode-go，跳过 instructor，改用原生 JSON 结构化输出")
@@ -378,6 +388,7 @@ class StructuredOutputManager:
         batch_mode: bool,
         conversation_id: Optional[str] = None,
         usage_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        extra_body: Optional[Dict[str, Any]] = None,
     ) -> Union[StructuredAnalysisResult, BatchAnalysisResult]:
         """
         使用web_search工具时的特殊处理
@@ -406,6 +417,8 @@ class StructuredOutputManager:
                 "text_format": response_model,
                 "temperature": temperature,
             }
+            if extra_body and extra_body.get("reasoning"):
+                parse_params["reasoning"] = extra_body["reasoning"]
 
             debug_enabled = is_llm_debug_logging_enabled(self.config, default=False)
             log_llm_request(
@@ -513,6 +526,76 @@ class StructuredOutputManager:
 
             raise
 
+    def _force_with_deepseek_web_search(
+        self,
+        llm_client: Any,
+        messages: List[Dict[str, str]],
+        model: str,
+        temperature: float,
+        batch_mode: bool,
+        conversation_id: Optional[str] = None,
+        usage_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        extra_body: Optional[Dict[str, Any]] = None,
+    ) -> Union[StructuredAnalysisResult, BatchAnalysisResult]:
+        """DeepSeek 服务端网页搜索。搜索在服务端执行，客户端不回传工具结果。"""
+
+        import json
+
+        response_model = BatchAnalysisResult if batch_mode else StructuredAnalysisResult
+        call_params: Dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "tools": [{"type": "deepseek_web_search"}],
+            "temperature": temperature,
+            "reasoning_effort": (extra_body or {}).get("reasoning_effort", "high"),
+        }
+        debug_enabled = is_llm_debug_logging_enabled(self.config, default=False)
+        log_llm_request(
+            logger,
+            "DeepSeek web_search LLM request",
+            call_params,
+            enabled=debug_enabled,
+        )
+        response = llm_client.chat.completions.create(**call_params)
+        log_llm_response(
+            logger,
+            "DeepSeek web_search LLM response",
+            response,
+            enabled=debug_enabled,
+        )
+        if usage_callback and getattr(response, "usage", None):
+            usage = response.usage
+            usage_callback(
+                {
+                    "model": model,
+                    "prompt_tokens": getattr(usage, "prompt_tokens", 0),
+                    "completion_tokens": getattr(usage, "completion_tokens", 0),
+                    "total_tokens": getattr(usage, "total_tokens", 0),
+                    "cached_tokens": getattr(usage, "cached_tokens", 0) or 0,
+                }
+            )
+
+        message = response.choices[0].message
+        content = getattr(message, "content", None) or getattr(message, "reasoning_content", None) or ""
+        if not content:
+            if batch_mode:
+                return BatchAnalysisResult(results=[])
+            raise ValueError("DeepSeek 返回的响应内容为空")
+
+        for candidate in self._extract_json_candidates_from_raw_text(content) + [content]:
+            try:
+                parsed_data = json.loads(candidate)
+                if batch_mode:
+                    parsed_data = self._normalize_batch_payload(parsed_data)
+                return response_model(**parsed_data)
+            except (json.JSONDecodeError, ValidationError, ValueError):
+                continue
+
+        fixed_result = self.handle_malformed_response(content, batch_mode)
+        if fixed_result:
+            return fixed_result
+        raise ValueError("DeepSeek 响应无法解析为有效 JSON")
+
     def _force_with_kimi_web_search(
         self,
         llm_client: Any,
@@ -522,6 +605,7 @@ class StructuredOutputManager:
         batch_mode: bool,
         conversation_id: Optional[str] = None,
         usage_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        extra_body: Optional[Dict[str, Any]] = None,
     ) -> Union[StructuredAnalysisResult, BatchAnalysisResult]:
         """
         使用 Kimi 的 web_search 工具
@@ -543,6 +627,7 @@ class StructuredOutputManager:
             # 官方说明见：
             # https://platform.moonshot.ai/docs/guide/use-web-search#web_search-declaration
             tools = self._build_kimi_web_search_tools()
+            request_extra_body = extra_body or {"thinking": {"type": "high"}}
 
             # 构建调用参数。response_format 使用 Moonshot JSON Mode。
             call_params = {
@@ -551,7 +636,7 @@ class StructuredOutputManager:
                 "tools": tools,
                 "temperature": temperature,
                 "response_format": {"type": "json_object"},
-                "extra_body": {"thinking": {"type": "disabled"}},
+                "extra_body": request_extra_body,
             }
 
             debug_enabled = is_llm_debug_logging_enabled(self.config, default=False)
@@ -660,7 +745,7 @@ class StructuredOutputManager:
                         "tools": tools,
                         "temperature": temperature,
                         "response_format": {"type": "json_object"},
-                        "extra_body": {"thinking": {"type": "disabled"}},
+                        "extra_body": request_extra_body,
                     }
                     log_llm_request(
                         logger,
