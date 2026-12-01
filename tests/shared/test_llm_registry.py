@@ -67,11 +67,52 @@ def test_invalid_provider_name_fails():
         validate_llm_config_payload(config)
 
 
-def test_invalid_model_name_fails():
+def test_unknown_model_name_is_passed_through():
     config = build_valid_llm_config()
-    config["model"]["name"] = "grok-5"
+    config["model"] = {
+        "provider": "grok",
+        "name": "grok-4.7-latest",
+        "options": {},
+    }
 
-    with pytest.raises(LLMRegistryError, match="Unsupported model"):
+    validated = validate_llm_config_payload(config)
+
+    assert validated.model.provider == "grok"
+    assert validated.model.name == "grok-4.7-latest"
+    assert validated.model.options["thinking_level"] == "high"
+
+
+def test_omitted_thinking_level_defaults_to_high():
+    validated = validate_llm_config_payload(build_valid_llm_config())
+
+    assert validated.fallback_models[0].options["thinking_level"] == "high"
+    assert validated.market_model.options["thinking_level"] == "high"
+
+
+def test_deepseek_provider_and_model_name_pass_validation():
+    config = build_valid_llm_config()
+    config["model"] = {
+        "provider": "deepseek",
+        "name": "deepseek-flash",
+        "options": {},
+    }
+
+    validated = validate_llm_config_payload(config)
+
+    assert validated.model.provider == "deepseek"
+    assert validated.model.name == "deepseek-flash"
+    assert validated.model.options["thinking_level"] == "high"
+
+
+def test_non_grok_market_model_rejected():
+    config = build_valid_llm_config()
+    config["market_model"] = {
+        "provider": "deepseek",
+        "name": "deepseek-flash",
+        "options": {},
+    }
+
+    with pytest.raises(LLMRegistryError, match="llm_config.market_model"):
         validate_llm_config_payload(config)
 
 
@@ -83,16 +124,17 @@ def test_legacy_alias_fails_with_migration_message():
         validate_llm_config_payload(config)
 
 
-def test_thinking_level_on_unsupported_model_fails():
+def test_thinking_level_is_accepted_for_any_model_name():
     config = build_valid_llm_config()
     config["model"] = {
         "provider": "grok",
-        "name": "grok-4-1-fast-non-reasoning",
+        "name": "grok-4.7-latest",
         "options": {"thinking_level": "low"},
     }
 
-    with pytest.raises(LLMRegistryError, match="does not support thinking_level"):
-        validate_llm_config_payload(config)
+    validated = validate_llm_config_payload(config)
+
+    assert validated.model.options["thinking_level"] == "low"
 
 
 def test_thinking_level_on_supported_model_passes():
@@ -109,8 +151,7 @@ def test_thinking_level_on_supported_model_passes():
     assert validated.model.options["thinking_level"] == "xhigh"
 
 
-def test_thinking_level_on_kimi_k2_thinking_turbo_fails():
-    """kimi-k2-thinking-turbo has always-on thinking, no request-level control."""
+def test_thinking_level_on_any_kimi_model_name_passes():
     config = build_valid_llm_config()
     config["model"] = {
         "provider": "kimi",
@@ -118,21 +159,10 @@ def test_thinking_level_on_kimi_k2_thinking_turbo_fails():
         "options": {"thinking_level": "high"},
     }
 
-    with pytest.raises(LLMRegistryError, match="does not support thinking_level"):
-        validate_llm_config_payload(config)
+    validated = validate_llm_config_payload(config)
 
-
-def test_thinking_level_on_kimi_k2_turbo_preview_fails():
-    """kimi-k2-turbo-preview does not support thinking at all."""
-    config = build_valid_llm_config()
-    config["model"] = {
-        "provider": "kimi",
-        "name": "kimi-k2-turbo-preview",
-        "options": {"thinking_level": "low"},
-    }
-
-    with pytest.raises(LLMRegistryError, match="does not support thinking_level"):
-        validate_llm_config_payload(config)
+    assert validated.model.name == "kimi-k2-thinking-turbo"
+    assert validated.model.options["thinking_level"] == "high"
 
 
 def test_unknown_option_rejected():
@@ -152,16 +182,17 @@ def test_fallback_models_ordering_preserved():
     ]
 
 
-def test_market_model_validated_independently():
+def test_market_model_name_is_passed_through():
     config = build_valid_llm_config()
     config["market_model"] = {
         "provider": "grok",
-        "name": "not-a-real-model",
+        "name": "grok-4.7-latest",
         "options": {},
     }
 
-    with pytest.raises(LLMRegistryError, match="llm_config.market_model"):
-        validate_llm_config_payload(config)
+    validated = validate_llm_config_payload(config)
+
+    assert validated.market_model.name == "grok-4.7-latest"
 
 
 def test_opencode_go_analysis_models_validate():
@@ -178,7 +209,7 @@ def test_opencode_go_analysis_models_validate():
 
         assert validated.model.provider == "opencode-go"
         assert validated.model.name == model_name
-        assert validated.model.options == {}
+        assert validated.model.options["thinking_level"] == "high"
 
 
 def test_opencode_go_market_model_rejected():
@@ -191,12 +222,12 @@ def test_opencode_go_market_model_rejected():
 
     with pytest.raises(
         LLMRegistryError,
-        match="llm_config.market_model.*not supported for market snapshots in phase 1",
+        match="llm_config.market_model must use provider 'grok'",
     ):
         validate_llm_config_payload(config)
 
 
-def test_opencode_go_unlisted_go_models_rejected():
+def test_opencode_go_unlisted_model_names_pass_through():
     for model_name in ["glm-5", "mimo-v2-omni", "minimax-m2.5", "minimax-m2.7"]:
         config = build_valid_llm_config()
         config["model"] = {
@@ -205,11 +236,12 @@ def test_opencode_go_unlisted_go_models_rejected():
             "options": {},
         }
 
-        with pytest.raises(LLMRegistryError, match="Unsupported model"):
-            validate_llm_config_payload(config)
+        validated = validate_llm_config_payload(config)
+
+        assert validated.model.name == model_name
 
 
-def test_opencode_go_kimi_k2_5_rejects_thinking_level():
+def test_opencode_go_accepts_thinking_level_for_any_model_name():
     config = build_valid_llm_config()
     config["model"] = {
         "provider": "opencode-go",
@@ -217,8 +249,9 @@ def test_opencode_go_kimi_k2_5_rejects_thinking_level():
         "options": {"thinking_level": "medium"},
     }
 
-    with pytest.raises(LLMRegistryError, match="does not support thinking_level"):
-        validate_llm_config_payload(config)
+    validated = validate_llm_config_payload(config)
+
+    assert validated.model.options["thinking_level"] == "medium"
 
 
 def test_opencode_go_deepseek_v4_pro_supports_thinking_level():

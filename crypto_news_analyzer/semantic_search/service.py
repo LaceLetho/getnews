@@ -15,6 +15,7 @@ from crypto_news_analyzer.config.llm_registry import (
     LLMConfig,
     ModelConfig,
     ResolvedModelRuntime,
+    build_thinking_request_fields,
     resolve_model_runtime,
 )
 from crypto_news_analyzer.domain.repositories import ContentRepository
@@ -69,6 +70,7 @@ class SemanticSearchService:
             "grok": "",
             "kimi": "",
             "opencode-go": "",
+            "deepseek": "",
         }
         for provider, value in (provider_credentials or {}).items():
             self.provider_credentials[provider] = (value or "").strip()
@@ -865,6 +867,12 @@ class SemanticSearchService:
             raise RuntimeError("LLM client is unavailable")
 
         sanitized_messages = [self._sanitize_llm_message(message) for message in messages]
+        thinking_level = self.model_runtime.options.get("thinking_level") or "high"
+        thinking_fields = build_thinking_request_fields(
+            self.model_runtime.provider_name, thinking_level
+        )
+        web_search = self.model_runtime.provider.web_search
+        use_web_search = web_search != "none" and response_format is None
         params: Dict[str, Any] = {
             "model": self.model_runtime.name,
             "messages": sanitized_messages,
@@ -872,12 +880,79 @@ class SemanticSearchService:
         }
         if response_format is not None:
             params["response_format"] = response_format
+        if "thinking" in thinking_fields:
+            params["extra_body"] = thinking_fields
+        elif "reasoning_effort" in thinking_fields:
+            params["reasoning_effort"] = thinking_fields["reasoning_effort"]
 
         try:
+            if use_web_search and web_search == "grok":
+                return self._complete_grok_with_search(params, thinking_fields)
+            if use_web_search and web_search == "deepseek":
+                params["tools"] = [{"type": "deepseek_web_search"}]
+                params.pop("response_format", None)
+            elif use_web_search and web_search == "kimi":
+                params["tools"] = [
+                    {"type": "builtin_function", "function": {"name": "$web_search"}}
+                ]
+                return self._complete_kimi_with_search(params)
             response = self.client.chat.completions.create(**params)
         except Exception as exc:
             self._log_llm_request_failure(params=params, exc=exc)
             raise
+        return str(response.choices[0].message.content or "")
+
+    def _complete_grok_with_search(
+        self, params: Dict[str, Any], thinking_fields: Dict[str, Any]
+    ) -> str:
+        response = self.client.responses.create(
+            model=params["model"],
+            input=params["messages"],
+            temperature=params["temperature"],
+            tools=[{"type": "web_search"}, {"type": "x_search"}],
+            reasoning=thinking_fields.get("reasoning") or {"effort": "high"},
+        )
+        texts: List[str] = []
+        for output_item in getattr(response, "output", []) or []:
+            if getattr(output_item, "type", None) != "message":
+                continue
+            for content_item in getattr(output_item, "content", []) or []:
+                text = getattr(content_item, "text", None)
+                if text:
+                    texts.append(text)
+        return "\n".join(texts)
+
+    def _complete_kimi_with_search(self, params: Dict[str, Any]) -> str:
+        messages = list(params["messages"])
+        response = None
+        for _ in range(3):
+            response = self.client.chat.completions.create(**{**params, "messages": messages})
+            message = response.choices[0].message
+            tool_calls = getattr(message, "tool_calls", None)
+            if not tool_calls:
+                return str(message.content or "")
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": message.content or "",
+                    "tool_calls": [tool_call.model_dump() for tool_call in tool_calls],
+                }
+            )
+            for tool_call in tool_calls:
+                function_obj = getattr(tool_call, "function", None)
+                arguments = getattr(function_obj, "arguments", "") or ""
+                if not isinstance(arguments, str):
+                    arguments = json.dumps(arguments, ensure_ascii=False)
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tool_call.id,
+                        "name": getattr(function_obj, "name", "$web_search"),
+                        "content": arguments,
+                    }
+                )
+        if response is None:
+            return ""
         return str(response.choices[0].message.content or "")
 
     def _sanitize_llm_message(self, message: Dict[str, str]) -> Dict[str, str]:

@@ -20,6 +20,7 @@ from pathlib import Path
 from ..config.llm_registry import (
     ModelConfig,
     ResolvedModelRuntime,
+    build_thinking_request_fields,
     resolve_model_runtime,
 )
 from ..models import ContentItem, StorageConfig
@@ -94,6 +95,7 @@ class LLMAnalyzer:
         self.provider_credentials = {
             "grok": os.getenv("GROK_API_KEY", "").strip(),
             "kimi": os.getenv("KIMI_API_KEY", "").strip(),
+            "deepseek": os.getenv("DEEPSEEK_API_KEY", "").strip(),
         }
         for provider, value in (provider_credentials or {}).items():
             self.provider_credentials[provider] = (value or "").strip()
@@ -221,28 +223,12 @@ class LLMAnalyzer:
         return client
 
     def _build_model_extra_body(self, runtime: ResolvedModelRuntime) -> Optional[Dict[str, Any]]:
-        options = runtime.options
-        if not options:
-            return None
-        extra_body: Dict[str, Any] = {}
-        thinking_level = options.get("thinking_level")
-        if thinking_level:
-            extra_body["thinking"] = {
-                "type": self._map_thinking_type_for_runtime(runtime, thinking_level)
-            }
-        return extra_body if extra_body else None
-
-    def _map_thinking_type_for_runtime(
-        self, runtime: ResolvedModelRuntime, thinking_level: str
-    ) -> str:
-        if runtime.provider_name == "opencode-go" and runtime.name == "deepseek-v4-pro":
-            if thinking_level == "disabled":
-                return "disabled"
-            return "enabled"
-        return thinking_level
+        thinking_level = runtime.options.get("thinking_level") or "high"
+        extra_body = build_thinking_request_fields(runtime.provider_name, thinking_level)
+        return extra_body or None
 
     def _supports_web_search(self, runtime: ResolvedModelRuntime) -> bool:
-        return runtime.model.supports_web_search
+        return runtime.provider.web_search != "none"
 
     def _display_provider_name(self, runtime: ResolvedModelRuntime) -> str:
         if runtime.provider_name == "kimi":

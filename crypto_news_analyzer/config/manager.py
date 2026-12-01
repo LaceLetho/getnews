@@ -322,6 +322,7 @@ class ConfigManager:
             KIMI_API_KEY=os.getenv("KIMI_API_KEY", ""),
             OPENAI_API_KEY=os.getenv("OPENAI_API_KEY", ""),
             OPENCODE_API_KEY=os.getenv("OPENCODE_API_KEY", ""),
+            DEEPSEEK_API_KEY=os.getenv("DEEPSEEK_API_KEY", ""),
             TELEGRAM_BOT_TOKEN=os.getenv("TELEGRAM_BOT_TOKEN", ""),
             TELEGRAM_CHANNEL_ID=os.getenv("TELEGRAM_CHANNEL_ID", ""),
         )

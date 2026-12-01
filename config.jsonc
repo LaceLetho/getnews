@@ -7,26 +7,27 @@
     "pgvector_dimensions": 1536
   },
   "llm_config": {
-        "model": {
-            "provider": "opencode-go",
-            "name": "deepseek-v4-pro",
-            "options": {
-                "thinking_level": "high"
-            }
-        },
+    "model": {
+      "provider": "deepseek",
+      "name": "deepseek-flash"
+      // "options": {
+      //   "thinking_level": "high"
+      // }
+    },
+    //主模型是 Kimi 且触发内容过滤时才会切换到备用模型
     "fallback_models": [
       {
         "provider": "grok",
-        "name": "grok-4-1-fast-reasoning",
-        "options": {}
+        "name": "grok-4.7"
+        // "options": {}
       }
     ],
     "market_model": {
       "provider": "grok",
-      "name": "grok-4-1-fast-reasoning",
-      "options": {}
+      "name": "grok-4.7"
+      // "options": {}
     },
-    "temperature": 0.6,
+    "temperature": 0.9,
     "batch_size": 200,
     "market_prompt_path": "./prompts/market_summary_prompt.md",
     "analysis_prompt_path": "./prompts/analysis_prompt.md",

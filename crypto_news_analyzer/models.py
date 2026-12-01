@@ -254,6 +254,7 @@ class AuthConfig:
     OPENCODE_API_KEY: str  # OpenCode API密钥
     TELEGRAM_BOT_TOKEN: str
     TELEGRAM_CHANNEL_ID: str
+    DEEPSEEK_API_KEY: str = ""  # DeepSeek API密钥
 
     def __post_init__(self):
         """标准化认证配置"""
@@ -280,6 +281,8 @@ class AuthConfig:
 
         # OpenCode API密钥可以为空（如果不使用opencode-go模型）
         object.__setattr__(self, "OPENCODE_API_KEY", (self.OPENCODE_API_KEY or "").strip())
+
+        object.__setattr__(self, "DEEPSEEK_API_KEY", (self.DEEPSEEK_API_KEY or "").strip())
 
         object.__setattr__(self, "TELEGRAM_BOT_TOKEN", (self.TELEGRAM_BOT_TOKEN or "").strip())
         object.__setattr__(self, "TELEGRAM_CHANNEL_ID", (self.TELEGRAM_CHANNEL_ID or "").strip())
@@ -319,6 +322,7 @@ class AuthConfig:
             KIMI_API_KEY=os.getenv("KIMI_API_KEY", ""),
             OPENAI_API_KEY=os.getenv("OPENAI_API_KEY", ""),
             OPENCODE_API_KEY=os.getenv("OPENCODE_API_KEY", ""),
+            DEEPSEEK_API_KEY=os.getenv("DEEPSEEK_API_KEY", ""),
             TELEGRAM_BOT_TOKEN=os.getenv("TELEGRAM_BOT_TOKEN", ""),
             TELEGRAM_CHANNEL_ID=os.getenv("TELEGRAM_CHANNEL_ID", ""),
         )
