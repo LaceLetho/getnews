@@ -13,11 +13,14 @@ LLM分析器
 import json
 import logging
 import os
+import re
+from dataclasses import replace
 from typing import List, Dict, Any, Optional
 from datetime import datetime
 from pathlib import Path
 
 from ..config.llm_registry import (
+    MODEL_MAX_USER_INPUT_TOKENS,
     ModelConfig,
     ResolvedModelRuntime,
     build_thinking_request_fields,
@@ -32,13 +35,42 @@ from .structured_output_manager import (
     BatchAnalysisResult,
 )
 from ..storage.cache_manager import SentMessageCacheManager
-from .token_usage_tracker import TokenUsageTracker
 from ..utils.errors import ContentFilterError
 
 try:
     from openai import OpenAI
 except ImportError:
     OpenAI = None
+
+_INPUT_TOO_LONG_PATTERN = re.compile(
+    r"input too long|maximum context length",
+    re.IGNORECASE,
+)
+_INPUT_LIMIT_PATTERN = re.compile(
+    r"exceeds max (\d+) tokens|maximum context length is (\d+)",
+    re.IGNORECASE,
+)
+_TRUNCATED_SUFFIX = "... [truncated]"
+
+
+def estimate_text_tokens(text: str) -> int:
+    """保守估算 token 数。
+
+    中文按每个字符 2 个 token 计算，避免 DeepSeek 一类分词器把单个汉字
+    计成多于 1 个 token 时，请求仍然超过模型输入上限。
+    """
+    if not text:
+        return 0
+
+    ascii_chars = 0
+    tokens = 0
+    for char in text:
+        if ord(char) < 128:
+            ascii_chars += 1
+        else:
+            tokens += 2
+    tokens += (ascii_chars + 3) // 4
+    return tokens
 
 
 class LLMAnalyzer:
@@ -135,9 +167,6 @@ class LLMAnalyzer:
         self.conversation_id = (
             conversation_id or conversation_id_manager.get_or_create_conversation_id("llm_analyzer")
         )
-
-        # 初始化token使用追踪器
-        self.token_tracker = TokenUsageTracker(max_records=50)
 
         # 初始化缓存管理器
         self.cache_manager = cache_manager
@@ -473,16 +502,27 @@ class LLMAnalyzer:
 
         all_results = []
         rolling_historical_titles = self._deduplicate_titles_preserving_order(historical_titles)
+        pending = list(items)
+        batch_number = 0
 
-        for i in range(0, len(items), self.batch_size):
-            batch = items[i : i + self.batch_size]
+        while pending:
+            batch_historical_titles = (
+                historical_titles if is_scheduled else rolling_historical_titles
+            )
+            batch = self._take_items_within_user_input_budget(
+                pending,
+                market_snapshot,
+                is_scheduled,
+                batch_historical_titles,
+            )
+            if not batch:
+                break
+            pending = pending[len(batch) :]
+            batch_number += 1
             messages: List[Dict[str, str]] = []
-            self.logger.info(f"处理批次 {i // self.batch_size + 1}，包含 {len(batch)} 条内容")
+            self.logger.info(f"处理批次 {batch_number}，包含 {len(batch)} 条内容")
 
             try:
-                batch_historical_titles = (
-                    historical_titles if is_scheduled else rolling_historical_titles
-                )
                 user_prompt = self._build_user_prompt_with_context(
                     batch, market_snapshot, is_scheduled, batch_historical_titles
                 )
@@ -494,7 +534,7 @@ class LLMAnalyzer:
                 ]
 
                 # 以用户友好的方式打印最终发送给LLM的完整提示词
-                self._log_final_prompt(system_prompt, user_prompt, i // self.batch_size + 1)
+                self._log_final_prompt(system_prompt, user_prompt, batch_number)
 
                 # 判断是否启用 web_search 及使用哪种方式
                 # Grok 使用 responses.parse() API
@@ -518,7 +558,6 @@ class LLMAnalyzer:
                     batch_mode=True,
                     enable_web_search=enable_web_search,
                     conversation_id=self.conversation_id,
-                    usage_callback=self._record_token_usage,
                     extra_body=extra_body,
                 )
 
@@ -527,7 +566,7 @@ class LLMAnalyzer:
                     self._last_used_model = self._display_provider_name(self.analysis_model_runtime)
 
                 # 打印LLM返回的原始数据
-                self._log_llm_response(batch_result, i // self.batch_size + 1)
+                self._log_llm_response(batch_result, batch_number)
 
                 # 提取结果
                 if isinstance(batch_result, BatchAnalysisResult):
@@ -576,11 +615,10 @@ class LLMAnalyzer:
                             batch_mode=True,
                             enable_web_search=self._supports_web_search(fallback_runtime),
                             conversation_id=self.conversation_id,
-                            usage_callback=self._record_token_usage,
                         )
 
                         # 打印LLM返回的原始数据
-                        self._log_llm_response(batch_result, i // self.batch_size + 1)
+                        self._log_llm_response(batch_result, batch_number)
 
                         # 提取结果
                         if isinstance(batch_result, BatchAnalysisResult):
@@ -606,11 +644,191 @@ class LLMAnalyzer:
                     raise
 
             except Exception as e:
+                if self._is_input_too_long_error(e):
+                    self._remember_user_input_limit(e)
+                    recovered = self._recover_from_input_too_long(
+                        batch,
+                        system_prompt,
+                        market_snapshot,
+                        is_scheduled,
+                        batch_historical_titles,
+                    )
+                    all_results.extend(recovered)
+                    if not is_scheduled:
+                        rolling_historical_titles = self._deduplicate_titles_preserving_order(
+                            rolling_historical_titles + self._extract_result_titles(recovered)
+                        )
+                    continue
+
                 self.logger.error(f"批次分析失败: {e}")
                 # 继续处理下一批次
                 continue
 
         return all_results
+
+    def _max_user_input_tokens(self) -> Optional[int]:
+        """当前分析模型允许的用户输入 token 上限。"""
+        candidates: List[int] = []
+        learned = getattr(self, "_learned_user_input_token_limit", None)
+        if isinstance(learned, int) and learned > 0:
+            candidates.append(learned)
+
+        configured = self.config.get("llm_config", {}).get("max_user_input_tokens")
+        if isinstance(configured, int) and configured > 0:
+            candidates.append(configured)
+
+        registered = MODEL_MAX_USER_INPUT_TOKENS.get(self.model)
+        if isinstance(registered, int) and registered > 0:
+            candidates.append(registered)
+
+        if not candidates:
+            return None
+        return min(candidates)
+
+    def _take_items_within_user_input_budget(
+        self,
+        items: List[ContentItem],
+        market_snapshot: MarketSnapshot,
+        is_scheduled: bool,
+        historical_titles: Optional[List[str]],
+    ) -> List[ContentItem]:
+        """按条数上限和模型输入上限取出下一批内容。"""
+        window = list(items[: self.batch_size])
+        budget = self._max_user_input_tokens()
+        if budget is None or not window:
+            return window
+
+        selected: List[ContentItem] = []
+        for item in window:
+            prompt = self._build_user_prompt_with_context(
+                selected + [item],
+                market_snapshot,
+                is_scheduled,
+                historical_titles,
+            )
+            if estimate_text_tokens(prompt) <= budget:
+                selected.append(item)
+                continue
+            if selected:
+                break
+            selected.append(
+                self._truncate_item_to_budget(
+                    item,
+                    budget,
+                    market_snapshot,
+                    is_scheduled,
+                    historical_titles,
+                )
+            )
+            break
+
+        if len(selected) < len(window):
+            self.logger.info(
+                "用户输入预计超过 %s tokens，本批从 %s 条缩减到 %s 条",
+                budget,
+                len(window),
+                len(selected),
+            )
+        return selected or window[:1]
+
+    def _truncate_item_to_budget(
+        self,
+        item: ContentItem,
+        budget: int,
+        market_snapshot: MarketSnapshot,
+        is_scheduled: bool,
+        historical_titles: Optional[List[str]],
+    ) -> ContentItem:
+        """把单条正文截到用户输入预算以内。"""
+        low = 1
+        high = len(item.content)
+        best = self._with_truncated_content(item, 1)
+        while low <= high:
+            mid = (low + high) // 2
+            candidate = self._with_truncated_content(item, mid)
+            prompt = self._build_user_prompt_with_context(
+                [candidate],
+                market_snapshot,
+                is_scheduled,
+                historical_titles,
+            )
+            if estimate_text_tokens(prompt) <= budget:
+                best = candidate
+                low = mid + 1
+            else:
+                high = mid - 1
+        return best
+
+    def _with_truncated_content(self, item: ContentItem, max_chars: int) -> ContentItem:
+        if len(item.content) <= max_chars:
+            return item
+        keep = max(1, max_chars - len(_TRUNCATED_SUFFIX))
+        return replace(item, content=item.content[:keep] + _TRUNCATED_SUFFIX)
+
+    def _is_input_too_long_error(self, error: Exception) -> bool:
+        return _INPUT_TOO_LONG_PATTERN.search(str(error)) is not None
+
+    def _remember_user_input_limit(self, error: Exception) -> None:
+        match = _INPUT_LIMIT_PATTERN.search(str(error))
+        if match is None:
+            return
+        raw_limit = next(group for group in match.groups() if group)
+        limit = int(raw_limit)
+        current = getattr(self, "_learned_user_input_token_limit", None)
+        if current is None or limit < current:
+            self._learned_user_input_token_limit = limit
+
+    def _recover_from_input_too_long(
+        self,
+        batch: List[ContentItem],
+        system_prompt: str,
+        market_snapshot: MarketSnapshot,
+        is_scheduled: bool,
+        historical_titles: Optional[List[str]],
+    ) -> List[StructuredAnalysisResult]:
+        """输入超限时把当前批次拆小或截断后重试。"""
+        if len(batch) > 1:
+            midpoint = len(batch) // 2
+            self.logger.warning(
+                "批次用户输入超过模型上限，拆成 %s 条和 %s 条重试",
+                midpoint,
+                len(batch) - midpoint,
+            )
+            first = self._analyze_batch_with_structured_output(
+                batch[:midpoint],
+                system_prompt,
+                market_snapshot,
+                is_scheduled,
+                historical_titles,
+            )
+            next_titles = historical_titles
+            if not is_scheduled:
+                next_titles = self._deduplicate_titles_preserving_order(
+                    list(historical_titles or []) + self._extract_result_titles(first)
+                )
+            second = self._analyze_batch_with_structured_output(
+                batch[midpoint:],
+                system_prompt,
+                market_snapshot,
+                is_scheduled,
+                next_titles,
+            )
+            return list(first) + list(second)
+
+        item = batch[0]
+        if len(item.content) <= 64:
+            self.logger.error("单条内容截断后仍超过模型输入上限，跳过该条")
+            return []
+
+        shortened = self._with_truncated_content(item, max(1, len(item.content) // 2))
+        self.logger.warning("单条内容超过模型输入上限，截断后重试")
+        return self._analyze_batch_with_structured_output(
+            [shortened],
+            system_prompt,
+            market_snapshot,
+            is_scheduled,
+            historical_titles,
+        )
 
     def _build_user_prompt_with_context(
         self,
@@ -1167,22 +1385,3 @@ class LLMAnalyzer:
                 self.analysis_api_key = self.provider_credentials.get(self.analysis_provider, "")
 
         self.logger.info("LLM分析器配置已更新")
-
-    def _record_token_usage(self, usage_data: Dict[str, Any]) -> None:
-        """
-        记录token使用情况的回调函数
-
-        Args:
-            usage_data: 包含token使用信息的字典
-        """
-        try:
-            self.token_tracker.record_usage(
-                model=usage_data.get("model", self.model),
-                prompt_tokens=usage_data.get("prompt_tokens", 0),
-                completion_tokens=usage_data.get("completion_tokens", 0),
-                total_tokens=usage_data.get("total_tokens", 0),
-                cached_tokens=usage_data.get("cached_tokens", 0),
-                conversation_id=self.conversation_id,
-            )
-        except Exception as e:
-            self.logger.warning(f"记录token使用情况失败: {e}")

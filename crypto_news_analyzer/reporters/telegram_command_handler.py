@@ -210,7 +210,7 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
         """Register NEWS domain Telegram commands.
 
         News commands operate on ContentItem data: analysis, semantic search,
-        market snapshots, system status, token stats, and datasource management.
+        market snapshots, system status, and datasource management.
         """
         application.add_handler(CommandHandler("news_analyze", self._handle_analyze_command))
         application.add_handler(
@@ -218,7 +218,6 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
         )
         application.add_handler(CommandHandler("news_market", self._handle_market_command))
         application.add_handler(CommandHandler("status", self._handle_status_command))
-        application.add_handler(CommandHandler("news_tokens", self._handle_tokens_command))
         application.add_handler(
             CommandHandler("datasource_list", self._handle_datasource_list_command)
         )
@@ -748,7 +747,6 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
             )
             commands.append(BotCommand("news_market", "获取当前市场现状快照"))
             commands.append(BotCommand("status", "查询系统运行状态"))
-            commands.append(BotCommand("news_tokens", "查看LLM token使用统计"))
             commands.append(BotCommand("datasource_list", "查看数据源列表"))
             commands.append(BotCommand("datasource_add", "添加数据源"))
             commands.append(BotCommand("datasource_delete", "删除数据源"))
@@ -1262,73 +1260,6 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
 
         except Exception as e:
             error_msg = f"处理/help命令时发生错误: {str(e)}"
-            self.logger.error(
-                f"{error_msg}, 用户: {username} ({user_id}), "
-                f"聊天类型: {chat_type}, 聊天ID: {chat_id}"
-            )
-            await update.message.reply_text(f"❌ 命令执行失败\n\n{str(e)}")
-
-    async def _handle_tokens_command(
-        self, update: Update, context: ContextTypes.DEFAULT_TYPE
-    ) -> None:
-        """
-        处理/news_tokens命令 - 显示LLM token使用统计
-        """
-        try:
-            chat_context = self._extract_chat_context(update)
-        except ValueError as e:
-            self.logger.error(f"Failed to extract chat context: {e}")
-            await update.message.reply_text("❌ 处理命令时发生错误")
-            return
-
-        user_id = chat_context.user_id
-        username = chat_context.username
-        chat_type = chat_context.chat_type
-        chat_id = chat_context.chat_id
-
-        self.logger.info(
-            f"收到/news_tokens命令，用户: {username} ({user_id}), "
-            f"聊天类型: {chat_type}, 聊天ID: {chat_id}"
-        )
-
-        try:
-            # 验证权限
-            if not self.is_authorized_user(user_id, username):
-                response = "❌ 权限拒绝\n\n您没有权限使用此机器人。"
-                await update.message.reply_text(response)
-                self._log_authorization_attempt(
-                    command="/news_tokens",
-                    user_id=user_id,
-                    username=username,
-                    chat_type=chat_type,
-                    chat_id=chat_id,
-                    authorized=False,
-                    reason="user not in authorized list",
-                )
-                self._log_command_execution(
-                    "/news_tokens", user_id, username, None, False, response
-                )
-                return
-
-            # Log successful authorization
-            self._log_authorization_attempt(
-                command="/news_tokens",
-                user_id=user_id,
-                username=username,
-                chat_type=chat_type,
-                chat_id=chat_id,
-                authorized=True,
-            )
-
-            # 获取token使用统计
-            response = self.handle_tokens_command()
-            await update.message.reply_text(response, parse_mode="Markdown")
-            self._log_command_execution(
-                "/news_tokens", user_id, username, None, True, "Token统计已发送"
-            )
-
-        except Exception as e:
-            error_msg = f"处理/news_tokens命令时发生错误: {str(e)}"
             self.logger.error(
                 f"{error_msg}, 用户: {username} ({user_id}), "
                 f"聊天类型: {chat_type}, 聊天ID: {chat_id}"
@@ -1914,7 +1845,6 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
                 "news_market",
                 "status",
                 "help",
-                "news_tokens",
                 "datasource",
             ]
 
@@ -1943,12 +1873,6 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
         if "status" in user_permissions:
             help_text.append(
                 "/status - 查询系统运行状态\n" "显示当前执行状态、系统信息和最近执行结果。\n"
-            )
-
-        if "news_tokens" in user_permissions or not user_permissions:
-            help_text.append(
-                "/news_tokens - 查看LLM token使用统计\n"
-                "显示最近50次调用的token使用情况和缓存命中率。\n"
             )
 
         if "datasource" in user_permissions or not user_permissions:
@@ -2004,49 +1928,6 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
         )
 
         return "\n".join(help_text)
-
-    def handle_tokens_command(self) -> str:
-        """
-        处理/news_tokens命令的业务逻辑 - 显示LLM token使用统计
-
-        Returns:
-            响应消息
-        """
-        try:
-            # 获取LLM分析器的token追踪器
-            if (
-                not hasattr(self.execution_coordinator, "llm_analyzer")
-                or not self.execution_coordinator.llm_analyzer
-            ):
-                return "❌ LLM分析器未初始化\n\n请先运行 /news_analyze 命令执行一次分析。"
-
-            tracker = self.execution_coordinator.llm_analyzer.token_tracker
-
-            # 获取统计信息
-            stats = tracker.get_statistics()
-
-            if stats["total_calls"] == 0:
-                return "📊 *Token使用统计*\n\n暂无记录\n\n请先运行 /news_analyze 命令执行一次分析。"
-
-            # 格式化摘要
-            summary = tracker.format_summary()
-
-            # 格式化最近10次记录
-            recent = tracker.format_recent_records(count=10)
-
-            # 组合响应
-            response = [
-                summary,
-                "\n" + "─" * 30 + "\n",
-                recent,
-                "\n\n💡 *提示:* 缓存命中率越高，token消耗越少",
-            ]
-
-            return "\n".join(response)
-
-        except Exception as e:
-            self.logger.error(f"获取token统计失败: {e}")
-            return f"❌ 获取统计信息失败\n\n{str(e)}"
 
     def _split_telegram_message(
         self,

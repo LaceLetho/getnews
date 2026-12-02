@@ -28,6 +28,7 @@
       // "options": {}
     },
     "temperature": 0.9,
+    // 单批条数上限。deepseek-flash 上下文是 1M；声明 deepseek_web_search 时单条用户输入另有 32768 token 上限，超限会再拆批
     "batch_size": 200,
     "market_prompt_path": "./prompts/market_summary_prompt.md",
     "analysis_prompt_path": "./prompts/analysis_prompt.md",

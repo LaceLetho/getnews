@@ -643,14 +643,12 @@ class TestKimiIntegration:
             chat=SimpleNamespace(completions=SimpleNamespace(create=create_mock))
         )
 
-        usage_records = []
         result = manager._force_with_kimi_web_search(
             llm_client=llm_client,
             messages=[{"role": "user", "content": "analyze this"}],
             model="kimi-k2.5",
             temperature=0.1,
             batch_mode=True,
-            usage_callback=usage_records.append,
         )
 
         assert isinstance(result, BatchAnalysisResult)
@@ -666,12 +664,6 @@ class TestKimiIntegration:
         assert second_call_kwargs["tools"][0]["function"]["name"] == "$web_search"
         assert second_call_kwargs["messages"][-1]["role"] == "tool"
         assert second_call_kwargs["messages"][-1]["content"] == '{"query":"btc etf latest"}'
-
-        assert len(usage_records) == 1
-        assert usage_records[0]["prompt_tokens"] == 30
-        assert usage_records[0]["completion_tokens"] == 15
-        assert usage_records[0]["total_tokens"] == 45
-        assert usage_records[0]["cached_tokens"] == 5
 
     def test_force_with_kimi_web_search_refusal_raises_content_filter(self):
         manager = StructuredOutputManager()
@@ -969,12 +961,11 @@ class TestOpenCodeGoIntegration:
             True,
             enable_web_search=False,
             conversation_id=None,
-            usage_callback=None,
             extra_body={"thinking": {"type": "enabled"}},
         )
         manager._force_with_instructor.assert_not_called()
 
-    def test_force_with_native_json_reports_usage(self):
+    def test_force_with_native_json_passes_extra_body(self):
         manager = StructuredOutputManager()
 
         payload = {
@@ -996,19 +987,12 @@ class TestOpenCodeGoIntegration:
                     message=SimpleNamespace(content=json.dumps(payload, ensure_ascii=False))
                 )
             ],
-            usage=SimpleNamespace(
-                prompt_tokens=12,
-                completion_tokens=8,
-                total_tokens=20,
-                input_tokens_details={"cached_tokens": 4},
-            ),
         )
         create_mock = Mock(return_value=response)
         llm_client = SimpleNamespace(
             chat=SimpleNamespace(completions=SimpleNamespace(create=create_mock))
         )
 
-        usage_records = []
         result = manager._force_with_native_json(
             llm_client=llm_client,
             messages=[{"role": "system", "content": "Return JSON"}],
@@ -1016,7 +1000,6 @@ class TestOpenCodeGoIntegration:
             max_retries=3,
             temperature=0.1,
             batch_mode=True,
-            usage_callback=usage_records.append,
             extra_body={"thinking": {"type": "enabled"}},
         )
 
@@ -1024,15 +1007,6 @@ class TestOpenCodeGoIntegration:
         assert len(result.results) == 1
         create_mock.assert_called_once()
         assert create_mock.call_args.kwargs["extra_body"] == {"thinking": {"type": "enabled"}}
-        assert usage_records == [
-            {
-                "model": "kimi-k2.5",
-                "prompt_tokens": 12,
-                "completion_tokens": 8,
-                "total_tokens": 20,
-                "cached_tokens": 4,
-            }
-        ]
 
 
 class TestGatedLLMLogging:

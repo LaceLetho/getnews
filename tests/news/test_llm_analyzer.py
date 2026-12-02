@@ -506,6 +506,125 @@ class TestLLMAnalyzer:
         assert "- 第一批实际输出标题" in captured_user_prompts[1]
         assert "第一批原始输入标题" not in captured_user_prompts[1]
 
+    def test_deepseek_flash_splits_batch_below_user_input_limit(self, mock_market_snapshot):
+        """条数未超 batch_size，但用户输入超过模型上限时要拆成多次请求。"""
+        runtime = resolve_model_runtime(
+            ModelConfig(provider="deepseek", name="deepseek-flash", options={})
+        )
+        analyzer = LLMAnalyzer(mock_mode=False, batch_size=200, model=runtime)
+        analyzer.client = Mock()
+        analyzer._log_final_prompt = Mock()
+        analyzer._log_llm_response = Mock()
+        analyzer.structured_output_manager.force_structured_response = Mock(
+            return_value=BatchAnalysisResult(results=[])
+        )
+
+        items = [
+            ContentItem(
+                id=f"long-{index}",
+                title=f"长文标题 {index}",
+                content="中" * 8000,
+                url=f"https://example.com/long-{index}",
+                publish_time=datetime(2024, 1, 1, 12, 0),
+                source_name="测试源",
+                source_type="rss",
+            )
+            for index in range(4)
+        ]
+
+        analyzer._analyze_batch_with_structured_output(
+            items=items,
+            system_prompt="system prompt",
+            market_snapshot=mock_market_snapshot,
+            is_scheduled=False,
+            historical_titles=[],
+        )
+
+        calls = analyzer.structured_output_manager.force_structured_response.call_args_list
+        assert len(calls) >= 2
+        for call in calls:
+            prompt = call.kwargs["messages"][1]["content"]
+            assert prompt.count("--- 消息") < len(items)
+
+    def test_single_item_over_user_input_limit_is_truncated(self, mock_market_snapshot):
+        """单条正文本身超过模型输入上限时，截断后再发送，而不是整批失败。"""
+        runtime = resolve_model_runtime(
+            ModelConfig(provider="deepseek", name="deepseek-flash", options={})
+        )
+        analyzer = LLMAnalyzer(mock_mode=False, batch_size=10, model=runtime)
+        analyzer.client = Mock()
+        analyzer._log_final_prompt = Mock()
+        analyzer._log_llm_response = Mock()
+        analyzer.structured_output_manager.force_structured_response = Mock(
+            return_value=BatchAnalysisResult(results=[])
+        )
+        content = "中" * 200_000
+        items = [
+            ContentItem(
+                id="huge-1",
+                title="超长正文",
+                content=content,
+                url="https://example.com/huge-1",
+                publish_time=datetime(2024, 1, 1, 12, 0),
+                source_name="测试源",
+                source_type="rss",
+            )
+        ]
+
+        analyzer._analyze_batch_with_structured_output(
+            items=items,
+            system_prompt="system prompt",
+            market_snapshot=mock_market_snapshot,
+            is_scheduled=False,
+            historical_titles=[],
+        )
+
+        calls = analyzer.structured_output_manager.force_structured_response.call_args_list
+        assert len(calls) == 1
+        prompt = calls[0].kwargs["messages"][1]["content"]
+        assert content not in prompt
+        assert "[truncated]" in prompt
+
+    def test_user_input_too_long_error_retries_smaller_batches(self, mock_market_snapshot):
+        """接口仍返回 input too long 时，缩小批次重试，不能把这批新闻丢掉。"""
+        runtime = resolve_model_runtime(
+            ModelConfig(provider="opencode-go", name="deepseek-v4-pro", options={})
+        )
+        analyzer = LLMAnalyzer(mock_mode=False, batch_size=4, model=runtime)
+        analyzer.client = Mock()
+        analyzer._log_final_prompt = Mock()
+        analyzer._log_llm_response = Mock()
+
+        titles = [f"短讯标题 {index}" for index in range(4)]
+        items = [
+            self._make_content_item(f"short-{index}", title) for index, title in enumerate(titles)
+        ]
+        successful_prompts = []
+
+        def respond(*args, **kwargs):
+            prompt = kwargs["messages"][1]["content"]
+            if prompt.count("--- 消息") > 2:
+                raise RuntimeError(
+                    "Error code: 400 - user input too long, 71187 tokens exceeds max 32768 tokens"
+                )
+            successful_prompts.append(prompt)
+            return BatchAnalysisResult(results=[])
+
+        analyzer.structured_output_manager.force_structured_response = Mock(side_effect=respond)
+
+        analyzer._analyze_batch_with_structured_output(
+            items=items,
+            system_prompt="system prompt",
+            market_snapshot=mock_market_snapshot,
+            is_scheduled=False,
+            historical_titles=[],
+        )
+
+        assert len(successful_prompts) >= 2
+        joined = "\n".join(successful_prompts)
+        for title in titles:
+            assert title in joined
+
     def test_format_user_prompt_for_logging_extracts_message_from_json(self):
         analyzer = LLMAnalyzer(mock_mode=True)
 
