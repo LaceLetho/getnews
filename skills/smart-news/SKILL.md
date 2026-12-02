@@ -100,7 +100,7 @@ The result body returns a Markdown report with `query`, `normalized_intent`, `ma
 
 Configure news sources through the datasource API. Create sources with `POST /datasources`, list them with `GET /datasources`, and remove them with `DELETE /datasources/{id}`. All datasource routes require Bearer auth.
 
-Each datasource uses `purpose: news` and a `source_type` of `rss`, `x`, or `rest_api`. The `GET /datasources` endpoint supports optional `purpose` and `source_type` query parameters for filtering. Results are sorted by purpose, source type, then name.
+Each datasource has a `source_type` of `rss`, `x`, or `rest_api`. The `GET /datasources` endpoint supports an optional `source_type` query parameter for filtering. Results are sorted by source type, then name.
 
 Tags help organize sources. Each datasource accepts up to 16 unique tags. Each tag is capped at 32 characters. Tags are normalized to lowercase and deduplicated automatically.
 

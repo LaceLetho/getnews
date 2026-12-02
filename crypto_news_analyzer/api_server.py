@@ -33,7 +33,6 @@ from .domain.models import (
     DataSource,
     DataSourceAlreadyExistsError,
     DataSourceInUseError,
-    DataSourcePurpose,
     Priority,
     SemanticSearchJob,
 )
@@ -317,7 +316,6 @@ class SemanticSearchJobRecord(BaseModel):
 
 
 class DataSourceCreateRequest(BaseModel):
-    purpose: str
     source_type: str
     name: Optional[str] = None
     tags: list[str] = Field(default_factory=list)
@@ -327,7 +325,6 @@ class DataSourceCreateRequest(BaseModel):
 class DataSourceResponseItem(BaseModel):
     id: str
     name: str
-    purpose: str
     source_type: str
     tags: list[str]
     config_summary: dict[str, Any]
@@ -343,53 +340,11 @@ class DataSourceListResponse(BaseModel):
     datasources: list[DataSourceResponseItem]
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # ── Helper Functions ───────────────────────────────────────────────────
 
 
 def _datetime_to_iso(value: Optional[datetime]) -> Optional[str]:
     return value.isoformat() if value is not None else None
-
-
 
 
 def _as_naive_utc(value: Optional[datetime]) -> Optional[datetime]:
@@ -398,12 +353,6 @@ def _as_naive_utc(value: Optional[datetime]) -> Optional[datetime]:
     if value.tzinfo is None:
         return value
     return value.astimezone(timezone.utc).replace(tzinfo=None)
-
-
-
-
-
-
 
 
 def _get_app_state(request: Request) -> AppState:
@@ -456,8 +405,6 @@ def _get_datasource_repository(request: Request) -> DataSourceRepository:
             return cast(DataSourceRepository, state.datasource_repository)
 
     raise HTTPException(status_code=503, detail="System not initialized")
-
-
 
 
 def _ensure_semantic_search_http_supported(controller: MainController) -> None:
@@ -528,14 +475,6 @@ def _utcnow_iso() -> str:
 
 def _job_urls(job_id: str) -> tuple[str, str]:
     return (f"/analyze/{job_id}", f"/analyze/{job_id}/result")
-
-
-
-
-
-
-
-
 
 
 def _semantic_search_job_urls(job_id: str) -> tuple[str, str]:
@@ -689,16 +628,6 @@ def _build_semantic_search_service(controller: MainController) -> SemanticSearch
     )
 
 
-
-
-
-
-
-
-
-
-
-
 def _run_analyze_job(job_id: str, state: AppState) -> None:
     """Run analyze job with proper error handling."""
     repository = state.analysis_repository
@@ -746,7 +675,10 @@ SEMANTIC_SEARCH_JOB_TIMEOUT_SECONDS = 300
 
 
 def _run_semantic_search_with_timeout(
-    service: SemanticSearchService, job: SemanticSearchJob, result_container: dict, timeout_seconds: int
+    service: SemanticSearchService,
+    job: SemanticSearchJob,
+    result_container: dict,
+    timeout_seconds: int,
 ) -> None:
     try:
         data = service.search(query=job.query, time_window_hours=job.time_window_hours)
@@ -915,7 +847,6 @@ def _to_datasource_response_item(datasource: DataSource) -> DataSourceResponseIt
     return DataSourceResponseItem(
         id=str(getattr(datasource, "id", "")),
         name=str(getattr(datasource, "name", "")),
-        purpose=str(getattr(datasource, "purpose", DataSourcePurpose.NEWS.value)),
         source_type=str(getattr(datasource, "source_type", "")),
         tags=list(getattr(datasource, "tags", []) or []),
         config_summary=_build_datasource_config_summary(datasource),
@@ -1198,24 +1129,13 @@ def register_news_routes(app: FastAPI) -> None:
     async def list_datasources(
         _: Annotated[str, Depends(verify_api_key)],
         req: Request,
-        purpose: Optional[str] = None,
         source_type: Optional[str] = None,
     ):
         repository = _get_datasource_repository(req)
-        if purpose is not None and purpose not in {item.value for item in DataSourcePurpose}:
-            raise HTTPException(
-                status_code=422, detail="purpose must be news"
-            )
         try:
-            datasource_items = repository.list(purpose=purpose, source_type=source_type)
+            datasource_items = repository.list(source_type=source_type)
         except TypeError:
             datasource_items = repository.list()
-            if purpose is not None:
-                datasource_items = [
-                    datasource
-                    for datasource in datasource_items
-                    if getattr(datasource, "purpose", None) == purpose
-                ]
             if source_type is not None:
                 datasource_items = [
                     datasource
@@ -1225,7 +1145,6 @@ def register_news_routes(app: FastAPI) -> None:
         datasources = sorted(
             datasource_items,
             key=lambda datasource: (
-                getattr(datasource, "purpose", ""),
                 getattr(datasource, "source_type", ""),
                 getattr(datasource, "name", ""),
             ),

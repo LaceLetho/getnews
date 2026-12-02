@@ -52,7 +52,6 @@ def _rss_datasource_request(
     url: str = "https://www.coindesk.com/arc/outboundfeeds/rss/",
 ) -> dict[str, object]:
     return {
-        "purpose": "news",
         "source_type": "rss",
         "name": name,
         "tags": tags or [],
@@ -71,7 +70,6 @@ def _x_datasource_request(
     source_subtype: str = "list",
 ) -> dict[str, object]:
     return {
-        "purpose": "news",
         "source_type": "x",
         "tags": tags or [],
         "config_payload": {
@@ -91,7 +89,6 @@ def _rest_api_datasource_request(
     params: Optional[dict[str, object]] = None,
 ) -> dict[str, object]:
     return {
-        "purpose": "news",
         "source_type": "rest_api",
         "tags": tags or [],
         "config_payload": {
@@ -218,9 +215,7 @@ class _FakeController:
         self.datasource_repository = datasource_repository
         self.command_handler = command_handler
         self.storage_config = storage_config or StorageConfig()
-        self.data_manager = _FakeDataManager(
-            database_url=self.storage_config.database_url
-        )
+        self.data_manager = _FakeDataManager(database_url=self.storage_config.database_url)
         self.cache_manager = _FakeCacheManager()
         self.analyze_calls: list[dict[str, object]] = []
         self.failed_user_ids: set[str] = set()
@@ -484,8 +479,7 @@ def test_analyze_caps_requested_window_and_enqueues_job(
         "status_url": "/analyze/job-123",
         "result_url": "/analyze/job-123/result",
         "warning": (
-            "Requested 72h exceeds the maximum of 24h; "
-            "analysis window has been capped to 24h"
+            "Requested 72h exceeds the maximum of 24h; " "analysis window has been capped to 24h"
         ),
     }
 
@@ -792,7 +786,6 @@ def test_datasource_create_list_and_delete_round_trip(
             "datasource": {
                 "id": rss_body["datasource"]["id"],
                 "name": "CoinDesk",
-                "purpose": "news",
                 "source_type": "rss",
                 "tags": ["layer2", "markets"],
                 "config_summary": {
@@ -829,7 +822,6 @@ def test_datasource_create_list_and_delete_round_trip(
                 {
                     "id": rest_body["datasource"]["id"],
                     "name": "Newswire API",
-                    "purpose": "news",
                     "source_type": "rest_api",
                     "tags": [],
                     "config_summary": rest_body["datasource"]["config_summary"],
@@ -837,7 +829,6 @@ def test_datasource_create_list_and_delete_round_trip(
                 {
                     "id": rss_body["datasource"]["id"],
                     "name": "CoinDesk",
-                    "purpose": "news",
                     "source_type": "rss",
                     "tags": ["layer2", "markets"],
                     "config_summary": rss_body["datasource"]["config_summary"],
@@ -845,7 +836,6 @@ def test_datasource_create_list_and_delete_round_trip(
                 {
                     "id": x_body["datasource"]["id"],
                     "name": "Whale Watch",
-                    "purpose": "news",
                     "source_type": "x",
                     "tags": ["whales"],
                     "config_summary": x_body["datasource"]["config_summary"],
@@ -920,7 +910,7 @@ def test_datasource_create_duplicate_returns_conflict(
 
     assert first_response.status_code == 201
     assert second_response.status_code == 409
-    assert second_response.json() == {"detail": "Datasource 'news:rss:CoinDesk' already exists"}
+    assert second_response.json() == {"detail": "Datasource 'rss:CoinDesk' already exists"}
 
 
 def test_datasource_delete_returns_conflict_when_active_ingestion_job_exists(
@@ -933,7 +923,6 @@ def test_datasource_delete_returns_conflict_when_active_ingestion_job_exists(
         DataSource.create(
             name="CoinDesk",
             source_type="rss",
-            purpose="news",
             config_payload={
                 "name": "CoinDesk",
                 "url": "https://www.coindesk.com/arc/outboundfeeds/rss/",
@@ -966,8 +955,6 @@ def test_datasource_delete_returns_conflict_when_active_ingestion_job_exists(
     assert repo.get_by_id(datasource.id) is not None
 
 
-
-
 def test_datasource_create_invalid_semantic_payload_returns_unprocessable_entity(
     monkeypatch: pytest.MonkeyPatch,
     db_datasource_repository,
@@ -998,7 +985,6 @@ def test_datasource_create_invalid_structural_payload_returns_validation_error(
             "/datasources",
             headers=_authorized_headers(),
             json={
-                "purpose": "news",
                 "source_type": "rss",
                 "tags": ["markets"],
             },

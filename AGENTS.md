@@ -27,7 +27,7 @@ This repo is a single package. News crawling, datasource management, and news an
 |---|---|
 | Purpose | Crawl crypto news and produce structured analysis reports |
 | Primary Data Models | ContentItem, AnalysisResult |
-| Source Types | rss, x, rest_api (`DataSourcePurpose.NEWS`) |
+| Source Types | rss, x, rest_api |
 | API Surfaces | /analyze, /semantic-search, /datasources |
 | Telegram Commands | /news_analyze, /news_market, /semantic_search, /datasource_* |
 | Primary Modules | crawlers/, analyzers/, reporters/, semantic_search/ |

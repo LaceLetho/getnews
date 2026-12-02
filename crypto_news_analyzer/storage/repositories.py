@@ -491,7 +491,6 @@ class SQLiteDataSourceRepository(DataSourceRepository):
         try:
             self._data.upsert_datasource(
                 datasource_id=datasource.id,
-                purpose=datasource.purpose,
                 source_type=datasource.source_type,
                 name=datasource.name,
                 config_payload=datasource.config_payload,
@@ -503,7 +502,6 @@ class SQLiteDataSourceRepository(DataSourceRepository):
                 raise DataSourceAlreadyExistsError(
                     datasource.source_type,
                     datasource.name,
-                    datasource.purpose,
                 ) from exc
             raise
 
@@ -516,9 +514,9 @@ class SQLiteDataSourceRepository(DataSourceRepository):
     def _is_datasource_uniqueness_error(error: Exception) -> bool:
         message = str(error).lower()
         uniqueness_tokens = (
-            "datasources.purpose, datasources.source_type, datasources.name",
+            "datasources.source_type, datasources.name",
             "duplicate key value violates unique constraint",
-            "idx_datasources_purpose_source_name",
+            "idx_datasources_source_name",
         )
         return any(token in message for token in uniqueness_tokens)
 
@@ -528,11 +526,8 @@ class SQLiteDataSourceRepository(DataSourceRepository):
             return None
         return DataSource.from_dict(payload)
 
-    def get_by_purpose_type_and_name(
-        self, purpose: str, source_type: str, name: str
-    ) -> Optional[DataSource]:
-        payload = self._data.get_datasource_by_purpose_type_and_name(
-            purpose=purpose,
+    def get_by_type_and_name(self, source_type: str, name: str) -> Optional[DataSource]:
+        payload = self._data.get_datasource_by_type_and_name(
             source_type=source_type,
             name=name,
         )
@@ -540,12 +535,8 @@ class SQLiteDataSourceRepository(DataSourceRepository):
             return None
         return DataSource.from_dict(payload)
 
-    def list(
-        self,
-        purpose: Optional[str] = None,
-        source_type: Optional[str] = None,
-    ) -> List[DataSource]:
-        rows = self._data.list_datasources(purpose=purpose, source_type=source_type)
+    def list(self, source_type: Optional[str] = None) -> List[DataSource]:
+        rows = self._data.list_datasources(source_type=source_type)
         return [DataSource.from_dict(row) for row in rows]
 
     def delete(self, datasource_id: str) -> bool:

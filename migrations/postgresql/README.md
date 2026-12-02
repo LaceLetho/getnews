@@ -45,6 +45,14 @@ psql "$DATABASE_URL" -f migrations/postgresql/013_drop_intelligence_domain.sql
 
 That migration deletes `telegram_group` and `v2ex` datasources and drops the research tables. New databases created from the current schema do not create those tables.
 
+Existing databases that still have `datasources.purpose` should also apply:
+
+```bash
+psql "$DATABASE_URL" -f migrations/postgresql/015_drop_datasource_purpose.sql
+```
+
+Runtime startup applies the same change: it deletes intelligence datasources, drops `purpose`, and keeps uniqueness on `(source_type, name)`. Apply it with the code that no longer reads `purpose`. Running it against a process that still selects the column will break datasource reads.
+
 4) Datasource bootstrap behavior:
 
 - On first startup, if `datasources` table is empty, the system imports from `config.jsonc`

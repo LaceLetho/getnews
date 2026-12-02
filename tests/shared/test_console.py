@@ -294,7 +294,6 @@ def test_datasource_pages_create_reject_duplicate_and_block_delete(tmp_path: Pat
         DataSource.create(
             name="API",
             source_type="rest_api",
-            purpose="news",
             config_payload={
                 "name": "API",
                 "endpoint": "https://example.com/feed?api_key=secret",

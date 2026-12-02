@@ -320,7 +320,6 @@ def _payload_from_form(form: Any) -> Dict[str, Any]:
         config = {"name": name}
 
     return {
-        "purpose": "news",
         "source_type": source_type,
         "name": name,
         "tags": tags,
