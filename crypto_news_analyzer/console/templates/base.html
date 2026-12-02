@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }} · 新闻监控</title>
+  <link rel="stylesheet" href="/static/console.css">
+</head>
+<body>
+  {% if show_nav %}
+  <header class="topbar">
+    <a class="brand" href="/">新闻监控</a>
+    <nav>
+      <a href="/">爬取状态</a>
+      <a href="/datasources">数据源</a>
+      <a href="/logs">报错日志</a>
+      <form method="post" action="/logout">
+        <button type="submit" class="linkish">退出</button>
+      </form>
+    </nav>
+  </header>
+  {% endif %}
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

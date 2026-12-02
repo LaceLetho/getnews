@@ -4,14 +4,15 @@ Operator checklist for deploying the Cryptocurrency News Analyzer on Railway, in
 
 ## 1. Split-Service Architecture Overview
 
-The system runs as two long-lived Railway app services sharing one PostgreSQL/pgvector database:
+The system runs as Railway app services sharing one PostgreSQL/pgvector database:
 
 | Service | Runtime Mode | Exposure | Responsibility |
 |---|---|---|---|
 | `crypto-news-analysis` | `analysis-service` | Public (domain: `news.tradao.xyz`) | HTTP API (`/analyze`, `/health`, `/ready`, `/semantic-search`), Telegram command listener |
 | `crypto-news-ingestion` | `ingestion` | Private (no public domain) | RSS/X/REST crawling, Telegram/V2EX message collection, daily topic research scheduler |
+| `crypto-news-console` | `console` | Public personal domain | Crawl health, datasource add/list/delete, on-demand Railway error logs |
 
-Both services run from the same monorepo and share a single PostgreSQL/pgvector database. The ingestion service is a long-running scheduler loop; it must never sleep. The analysis service handles on-demand API traffic and is a candidate for Serverless.
+The services run from the same monorepo and share a single PostgreSQL/pgvector database. The ingestion service is a long-running scheduler loop; it must never sleep. The analysis service handles on-demand API traffic and is a candidate for Serverless. The console service has no background work and should sleep until someone opens the page.
 
 Use `analysis-service` for the public API runtime. Legacy API runtime names are not part of the active production topology.
 
@@ -46,6 +47,16 @@ KIMI_API_KEY=<your-kimi-key>
 GROK_API_KEY=<your-grok-key>
 ```
 
+**`crypto-news-console`**:
+```
+CONSOLE_PASSWORD=<personal-login-password>
+RAILWAY_API_TOKEN=<token-that-can-read-project-logs>
+```
+
+`RAILWAY_PROJECT_ID` and `RAILWAY_ENVIRONMENT_ID` are injected by Railway. The token is used only when the error-log page is opened. Point this service at `railway.console.toml` so `sleepApplication` is set for the console service alone. Do not put `sleepApplication` in the root `railway.toml`; that file is shared with ingestion, which must stay awake.
+
+Give the console service its own public domain. Do not attach an uptime monitor, and do not set a healthcheck path that queries the database. `GET /health` only reports that the process is up.
+
 ## 2. Serverless / Sleep Configuration Checklist
 
 Railway Serverless automatically puts a service to sleep after 10 minutes of no outbound traffic, and wakes it when inbound traffic arrives. While slept, the service incurs no compute costs.
@@ -55,6 +66,12 @@ Railway Serverless automatically puts a service to sleep after 10 minutes of no 
 The analysis service is a good Serverless candidate: it handles on-demand API requests and Telegram webhook deliveries. When idle, it can sleep without data loss.
 
 **Operator step**: In the Railway dashboard, navigate to the `crypto-news-analysis` service. Go to **Settings > Deploy > Serverless** and enable the toggle. The operator must verify this is turned on and redeploy the service for the change to take effect.
+
+### 2.1.1 Enable Serverless for `crypto-news-console`
+
+The console service only serves the personal monitoring page. It does not crawl, poll Telegram, or refresh logs in the background. Database queries and the Railway log API run while a page request is in progress, then the connections are closed.
+
+**Operator step**: Create the `crypto-news-console` service from this repository. Set its config file path to `railway.console.toml` (this sets `sleepApplication = true`). In **Settings > Deploy > Serverless**, confirm the toggle is on, then redeploy. The first request after sleep can take a few seconds while the process starts. Do not point an external monitor at this domain.
 
 ### 2.2 Do NOT Enable Serverless for `crypto-news-ingestion`
 
@@ -203,6 +220,16 @@ A practical middle ground: use Railway's built-in deployment logs for error dete
                            │ (ingestion)               │
                            │ Serverless: DISABLED      │
                            └──────────────────────────┘
+
+                           ┌──────────────────────────┐
+     Public Internet ─────>│ crypto-news-console       │
+     (personal domain)     │ (console)                 │
+                           │ Serverless: ENABLED       │
+                           └──────────┬───────────────┘
+                                      │ DATABASE_URL while a page is open
+                                      │ Railway logs only while /logs is open
+                                      ▼
+                           (shared PostgreSQL above)
 ```
 
 ## 7. Verification Checklist
@@ -214,6 +241,9 @@ After initial deployment, the operator must verify:
 - [ ] Both services use `DATABASE_URL` with a `railway.internal` hostname (not `DATABASE_PUBLIC_URL`)
 - [ ] Serverless is **enabled** on `crypto-news-analysis` (Settings > Deploy > Serverless)
 - [ ] Serverless is **disabled** on `crypto-news-ingestion` (Settings > Deploy > Serverless)
+- [ ] `crypto-news-console` uses `railway.console.toml` and Serverless is **enabled**
+- [ ] `crypto-news-console` has `CONSOLE_PASSWORD` set and no uptime monitor pointed at it
+- [ ] `GET /health` on the console domain returns 200 without querying the database
 - [ ] `GET /ready` returns 200 with `{"database": "ready"}` when the database is reachable
 - [ ] External monitor intervals are greater than 10 minutes or monitors are disabled
-- [ ] Both services run active modes (`analysis-service` or `ingestion`)
+- [ ] Analysis and ingestion services run `analysis-service` and `ingestion`; the console service runs `console`

@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>数据源</h1>
+<p class="lede">可以添加、查看和删除。已有数据源不能在这里修改。</p>
+{% if flash %}<p class="banner ok">{{ flash }}</p>{% endif %}
+{% if flash_error %}<p class="banner error">{{ flash_error }}</p>{% endif %}
+{% if list_error %}<p class="banner error">{{ list_error }}</p>{% endif %}
+
+{% if datasources %}
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>名称</th>
+        <th>类型</th>
+        <th>标签</th>
+        <th>配置摘要</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for item in datasources %}
+      <tr>
+        <td>{{ item.name }}</td>
+        <td>{{ item.source_type }}</td>
+        <td>{{ item.tags or "—" }}</td>
+        <td>{{ item.summary or "—" }}</td>
+        <td>
+          <form method="post" action="/datasources/{{ item.id }}/delete" onsubmit="return confirm('删除 {{ item.name }}？');">
+            <button type="submit" class="danger">删除</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="empty">还没有数据源。</p>
+{% endif %}
+
+<section class="panel">
+  <h2>添加数据源</h2>
+  {% if error %}<p class="banner error">{{ error }}</p>{% endif %}
+  <form method="post" action="/datasources" class="stack">
+    <label>
+      类型
+      <select name="source_type" id="source-type">
+        {% set selected_type = form_values.get("source_type", "rss") %}
+        <option value="rss" {% if selected_type == "rss" %}selected{% endif %}>RSS</option>
+        <option value="x" {% if selected_type == "x" %}selected{% endif %}>X</option>
+        <option value="rest_api" {% if selected_type == "rest_api" %}selected{% endif %}>REST API</option>
+      </select>
+    </label>
+    <label>
+      名称
+      <input name="name" value="{{ form_values.get('name', '') }}" required>
+    </label>
+    <label>
+      标签
+      <input name="tags" value="{{ form_values.get('tags', '') }}" placeholder="用逗号分隔，可留空">
+    </label>
+
+    <div class="source-fields" data-source-type="rss">
+      <label>
+        RSS 地址
+        <input name="rss_url" value="{{ form_values.get('rss_url', '') }}" placeholder="https://">
+      </label>
+      <label>
+        描述
+        <input name="description" value="{{ form_values.get('description', '') }}">
+      </label>
+    </div>
+
+    <div class="source-fields" data-source-type="x">
+      <label>
+        X 地址
+        <input name="x_url" value="{{ form_values.get('x_url', '') }}" placeholder="https://x.com/...">
+      </label>
+      <label>
+        类型
+        <select name="x_type">
+          {% set x_type = form_values.get("x_type", "timeline") %}
+          <option value="timeline" {% if x_type == "timeline" %}selected{% endif %}>timeline</option>
+          <option value="list" {% if x_type == "list" %}selected{% endif %}>list</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="source-fields" data-source-type="rest_api">
+      <label>
+        Endpoint
+        <input name="endpoint" value="{{ form_values.get('endpoint', '') }}" placeholder="https://">
+      </label>
+      <label>
+        方法
+        <select name="method">
+          {% set method = form_values.get("method", "GET") %}
+          {% for item in ["GET", "POST", "PUT", "DELETE"] %}
+          <option value="{{ item }}" {% if method == item %}selected{% endif %}>{{ item }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>
+        Headers JSON
+        <textarea name="headers" rows="3">{{ form_values.get("headers", "") }}</textarea>
+      </label>
+      <label>
+        Params JSON
+        <textarea name="params" rows="3">{{ form_values.get("params", "") }}</textarea>
+      </label>
+      <div class="grid">
+        <label>title_field <input name="title_field" value="{{ form_values.get('title_field', '') }}"></label>
+        <label>content_field <input name="content_field" value="{{ form_values.get('content_field', '') }}"></label>
+        <label>url_field <input name="url_field" value="{{ form_values.get('url_field', '') }}"></label>
+        <label>time_field <input name="time_field" value="{{ form_values.get('time_field', '') }}"></label>
+      </div>
+    </div>
+    <button type="submit">添加</button>
+  </form>
+</section>
+<script>
+  const sourceType = document.getElementById("source-type");
+  const fields = document.querySelectorAll(".source-fields");
+  function syncFields() {
+    fields.forEach((node) => {
+      node.hidden = node.dataset.sourceType !== sourceType.value;
+    });
+  }
+  sourceType.addEventListener("change", syncFields);
+  syncFields();
+</script>
+{% endblock %}

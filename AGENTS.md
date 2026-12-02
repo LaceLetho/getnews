@@ -33,7 +33,7 @@ This repo is a single package. News crawling, datasource management, and news an
 | Primary Modules | crawlers/, analyzers/, reporters/, semantic_search/ |
 | Shared Infrastructure | execution_coordinator.py, storage/, config/, models.py, domain/, utils/, PostgreSQL, pgvector, LLM/embedding providers |
 
-Runtime modes: `analysis-service`, `api-only`, `ingestion`, `embedding-backfill`. All modes share the same codebase and database.
+Runtime modes: `analysis-service`, `api-only`, `ingestion`, `embedding-backfill`, `console`. All modes share the same codebase and database. `console` is a personal monitoring page with no background work so it can sleep on Railway.
 
 ## Agent Boundary Rules
 
@@ -43,7 +43,9 @@ Runtime modes: `analysis-service`, `api-only`, `ingestion`, `embedding-backfill`
 
 3. **`ingestion` crawls news sources.** `--mode ingestion` runs the news crawling loop.
 
-4. **Do NOT recommend legacy API runtime names as primary runtime.** Use `analysis-service`, `api-only`, or `ingestion`.
+4. **Do NOT recommend legacy API runtime names as primary runtime.** Use `analysis-service`, `api-only`, `ingestion`, or `console`.
+
+5. **`console` is the personal monitoring page.** It reads crawl health and manages datasources. It does not crawl, analyze, or poll logs in the background.
 
 ## Build/Lint/Test Commands
 
@@ -278,6 +280,12 @@ Telegram commands reject inline authentication secrets. The `rest_api` payload c
 - `EXECUTION_INTERVAL` - crawl loop interval
 - `TIME_WINDOW_HOURS` - ingestion time window control
 - `X_CT0`, `X_AUTH_TOKEN` - X/Twitter crawl credentials when that source is enabled
+
+### `console`
+
+- `CONSOLE_PASSWORD` - login password for the personal monitoring page
+- `RAILWAY_API_TOKEN` - read-only token used only when the error-log page is opened
+- `DATABASE_URL` - shared PostgreSQL/pgvector connection string
 
 ## Important Notes
 

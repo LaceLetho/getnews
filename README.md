@@ -184,11 +184,12 @@ TELEGRAM_AUTHORIZED_USERS=5844680524,@wingperp,@mcfangpy,@Huazero,@long0short
 
 ### 4. 运行系统
 
-支持三种常驻运行模式：
+支持四种常驻运行模式：
 
 - `analysis-service`：启动公网分析服务，提供 `/health`、`/analyze` 接口，并启用 Telegram `/news_analyze`
 - `api-only`：仅启动 FastAPI 分析接口，不启用 Telegram 命令监听
 - `ingestion`：启动私有摄取循环，按 `EXECUTION_INTERVAL` 周期抓取内容
+- `console`：启动个人监控和数据源管理页。没有后台任务，适合在 Railway 上开启 Serverless，只在打开页面时唤醒
 
 ```bash
 # 公网分析服务（默认监听 0.0.0.0:8080）
@@ -199,6 +200,9 @@ uv run python -m crypto_news_analyzer.main --mode api-only
 
 # 私有摄取服务
 uv run python -m crypto_news_analyzer.main --mode ingestion
+
+# 个人监控页（需要 CONSOLE_PASSWORD）
+uv run python -m crypto_news_analyzer.main --mode console
 ```
 
 维护说明：`migrate-postgres` 是 `docker-entrypoint.sh` 提供的一次性 PostgreSQL 迁移入口，仅用于部署/维护场景，不属于 `crypto_news_analyzer.main` 的常驻运行模式列表。

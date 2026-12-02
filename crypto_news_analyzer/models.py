@@ -481,7 +481,6 @@ class SemanticSearchConfig:
         return cls(**data)
 
 
-
 @dataclass
 class BirdConfig:
     """Bird工具配置"""
@@ -659,6 +658,7 @@ class CrawlStatus:
     x_results: List[CrawlResult]
     total_items: int
     execution_time: datetime
+    rest_results: List[CrawlResult] = field(default_factory=list)
 
     def __post_init__(self):
         """数据验证"""
@@ -672,27 +672,25 @@ class CrawlStatus:
         if not isinstance(self.x_results, list):
             raise ValueError("X结果必须是列表")
 
+        if not isinstance(self.rest_results, list):
+            raise ValueError("REST结果必须是列表")
+
         if self.total_items < 0:
             raise ValueError("总项目数不能为负数")
 
         if not isinstance(self.execution_time, datetime):
             raise ValueError("执行时间必须是datetime对象")
 
+    def _all_results(self) -> List[CrawlResult]:
+        return self.rss_results + self.x_results + self.rest_results
+
     def get_success_count(self) -> int:
         """获取成功的数据源数量"""
-        success_count = 0
-        for result in self.rss_results + self.x_results:
-            if result.status == "success":
-                success_count += 1
-        return success_count
+        return sum(1 for result in self._all_results() if result.status == "success")
 
     def get_error_count(self) -> int:
         """获取失败的数据源数量"""
-        error_count = 0
-        for result in self.rss_results + self.x_results:
-            if result.status == "error":
-                error_count += 1
-        return error_count
+        return sum(1 for result in self._all_results() if result.status == "error")
 
     def to_dict(self) -> Dict[str, Any]:
         """序列化为字典"""
@@ -703,14 +701,22 @@ class CrawlStatus:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "CrawlStatus":
         """从字典反序列化"""
-        if isinstance(data["execution_time"], str):
-            data["execution_time"] = datetime.fromisoformat(data["execution_time"])
+        payload = dict(data)
+        if isinstance(payload["execution_time"], str):
+            payload["execution_time"] = datetime.fromisoformat(payload["execution_time"])
 
-        # 转换嵌套的CrawlResult对象
-        data["rss_results"] = [CrawlResult.from_dict(r) for r in data["rss_results"]]
-        data["x_results"] = [CrawlResult.from_dict(r) for r in data["x_results"]]
+        payload["rss_results"] = [CrawlResult.from_dict(item) for item in payload["rss_results"]]
+        payload["x_results"] = [CrawlResult.from_dict(item) for item in payload["x_results"]]
+        rest_payload = payload.get("rest_results") or []
+        payload["rest_results"] = [CrawlResult.from_dict(item) for item in rest_payload]
 
-        return cls(**data)
+        return cls(
+            rss_results=payload["rss_results"],
+            x_results=payload["x_results"],
+            total_items=payload["total_items"],
+            execution_time=payload["execution_time"],
+            rest_results=payload["rest_results"],
+        )
 
 
 # 注意：ContentCategory 枚举已被废弃

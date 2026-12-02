@@ -115,9 +115,12 @@ validate_railway_service() {
         "crypto-news-analysis")
             log_info "Railway服务: analysis服务（公共）- HTTP API + Telegram监听（无调度器）"
             ;;
+        "crypto-news-console")
+            log_info "Railway服务: console服务（个人监控页，可休眠）"
+            ;;
         *)
             log_error "不支持的RAILWAY_SERVICE_NAME: $RAILWAY_SERVICE_NAME"
-            log_error "期望的值: crypto-news-ingestion, crypto-news-analysis"
+            log_error "期望的值: crypto-news-ingestion, crypto-news-analysis, crypto-news-console"
             return 1
             ;;
     esac
@@ -132,6 +135,9 @@ get_mode_from_railway_service() {
         "crypto-news-analysis")
             echo "analysis-service"
             ;;
+        "crypto-news-console")
+            echo "console"
+            ;;
         *)
             echo ""
             ;;
@@ -142,12 +148,12 @@ validate_mode() {
     local mode=$1
 
     case "$mode" in
-        "analysis-service"|"api-only"|"ingestion"|"migrate-postgres")
+        "analysis-service"|"api-only"|"ingestion"|"console"|"migrate-postgres")
             return 0
             ;;
         *)
             log_error "未知的运行模式: $mode"
-            log_info "支持的常驻服务: analysis-service, api-only, ingestion"
+            log_info "支持的常驻服务: analysis-service, api-only, ingestion, console"
             log_info "一次性维护模式: migrate-postgres"
             return 1
             ;;
@@ -297,7 +303,7 @@ main() {
     local mode="${1:-}"
 
     # Railway服务拆分：如果设置了RAILWAY_SERVICE_NAME，优先使用它
-    if [[ "$mode" != "migrate-postgres" && -n "$RAILWAY_SERVICE_NAME" ]]; then
+    if [[ "$mode" != "migrate-postgres" && -n "${RAILWAY_SERVICE_NAME:-}" ]]; then
         local railway_mode
         railway_mode=$(get_mode_from_railway_service)
         if [[ -n "$railway_mode" ]]; then
@@ -305,7 +311,7 @@ main() {
             log_info "使用Railway服务模式: $RAILWAY_SERVICE_NAME -> $mode"
         else
             log_error "不支持的RAILWAY_SERVICE_NAME: $RAILWAY_SERVICE_NAME"
-            log_info "支持的Railway服务: crypto-news-analysis, crypto-news-ingestion"
+            log_info "支持的Railway服务: crypto-news-analysis, crypto-news-ingestion, crypto-news-console"
             log_execution_state "failed" "不支持的RAILWAY_SERVICE_NAME: $RAILWAY_SERVICE_NAME"
             exit 1
         fi
@@ -333,8 +339,10 @@ main() {
     # 显示配置
     show_configuration "$mode"
 
-    # 健康检查
-    if ! health_check; then
+    # console 需要尽快监听端口。bird/npm 检查会把冷启动拖过 Railway 的唤醒等待。
+    if [[ "$mode" == "console" ]]; then
+        log_info "console 模式跳过 bird/npm 检查，尽快监听端口"
+    elif ! health_check; then
         log_error "健康检查失败，退出"
         log_execution_state "failed" "健康检查失败"
         exit 1
@@ -342,7 +350,7 @@ main() {
 
     # 设置配置文件路径参数
     local config_arg=""
-    if [[ -n "$CONFIG_PATH" ]] && [[ -f "$CONFIG_PATH" ]]; then
+    if [[ -n "${CONFIG_PATH:-}" ]] && [[ -f "$CONFIG_PATH" ]]; then
         config_arg="--config $CONFIG_PATH"
     fi
 
@@ -369,6 +377,12 @@ main() {
             python -m crypto_news_analyzer.main --mode api-only $config_arg &
             MAIN_PID=$!
             ;;
+        "console")
+            log_info "启动个人监控服务（无调度器，可休眠）"
+            log_info "API 监听地址: ${API_HOST:-0.0.0.0}:${API_PORT:-8080}"
+            python -m crypto_news_analyzer.main --mode console $config_arg &
+            MAIN_PID=$!
+            ;;
         "migrate-postgres")
             log_info "启动 PostgreSQL 迁移模式（单次执行，不启动常驻服务）"
             if run_postgres_migrations; then
@@ -381,7 +395,7 @@ main() {
             ;;
         *)
             log_error "未知的运行模式: $mode"
-            log_info "支持的常驻服务: analysis-service, api-only, ingestion"
+            log_info "支持的常驻服务: analysis-service, api-only, ingestion, console"
             log_info "一次性维护模式: migrate-postgres"
             log_execution_state "failed" "未知的运行模式: $mode"
             exit 1

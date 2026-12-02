@@ -1,0 +1,441 @@
+"""Tests for the personal monitoring console."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from crypto_news_analyzer import main
+from crypto_news_analyzer.console.app import create_console_app
+from crypto_news_analyzer.console.health import classify_source_health
+from crypto_news_analyzer.console.railway_logs import (
+    ANALYSIS_SERVICE_NAME,
+    INGESTION_SERVICE_NAME,
+    RailwayLogClient,
+    RailwayLogError,
+    parse_environment_logs,
+)
+from crypto_news_analyzer.console.storage import ConsoleStorage
+from crypto_news_analyzer.console.summary import summarize_datasource_config
+from crypto_news_analyzer.domain.models import DataSource, IngestionJob
+from crypto_news_analyzer.models import CrawlResult, CrawlStatus, StorageConfig
+from crypto_news_analyzer.storage.data_manager import DataManager
+from crypto_news_analyzer.storage.repositories import SQLiteDataSourceRepository
+
+ANALYSIS_ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+INGESTION_ID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+NOW = datetime(2026, 12, 2, 12, 0)
+
+
+class _Storage:
+    def __init__(self):
+        self.health_calls = 0
+
+    def load_source_health(self, now):
+        self.health_calls += 1
+        return [], None
+
+    def list_datasources(self):
+        return []
+
+    def create_datasource(self, payload):
+        raise AssertionError(payload)
+
+    def delete_datasource(self, datasource_id):
+        return False
+
+
+def _result(name, status="success", item_count=2, error=None):
+    return CrawlResult(
+        source_name=name,
+        status=status,
+        item_count=item_count,
+        error_message=error,
+    )
+
+
+def _status(minutes_ago, rss=None, x_results=None, rest=None):
+    return CrawlStatus(
+        rss_results=rss or [],
+        x_results=x_results or [],
+        rest_results=rest or [],
+        total_items=0,
+        execution_time=NOW - timedelta(minutes=minutes_ago),
+    )
+
+
+def _client(storage=None, log_client_factory=None):
+    app = create_console_app(
+        password="secret",
+        storage=storage or _Storage(),
+        log_client_factory=log_client_factory or _forbid_logs,
+    )
+    client = TestClient(app)
+    return client
+
+
+def _forbid_logs():
+    raise AssertionError("Railway logs were requested")
+
+
+def _login(client: TestClient, password="secret"):
+    return client.post("/login", data={"password": password}, follow_redirects=False)
+
+
+def test_console_refuses_to_start_without_password(monkeypatch):
+    monkeypatch.delenv("CONSOLE_PASSWORD", raising=False)
+
+    with pytest.raises(ValueError, match="CONSOLE_PASSWORD"):
+        create_console_app(password="")
+
+    assert main.run_console_service() == 1
+
+
+def test_normalize_runtime_mode_accepts_console():
+    logger = type("Logger", (), {"warning": lambda *args, **kwargs: None})()
+    assert main.normalize_runtime_mode("console", logger) == "console"
+
+
+def test_wrong_password_is_rejected_and_login_opens_the_home_page():
+    client = _client()
+
+    rejected = _login(client, "nope")
+    assert rejected.status_code == 401
+    assert "密码不正确" in rejected.text
+
+    home = client.get("/", follow_redirects=False)
+    assert home.status_code == 303
+    assert home.headers["location"] == "/login"
+
+    accepted = _login(client, "secret")
+    assert accepted.status_code == 303
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "爬取状态" in page.text
+
+
+def test_login_locks_after_repeated_failures():
+    client = _client()
+    for _ in range(5):
+        assert _login(client, "nope").status_code == 401
+    locked = _login(client, "secret")
+    assert locked.status_code == 429
+    assert "尝试次数过多" in locked.text
+
+
+def test_health_and_home_do_not_call_railway():
+    storage = _Storage()
+    calls = {"count": 0}
+
+    def factory():
+        calls["count"] += 1
+        raise AssertionError("Railway logs were requested")
+
+    client = _client(storage, factory)
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert health.json() == {"status": "healthy"}
+    assert storage.health_calls == 0
+
+    _login(client)
+    assert client.get("/").status_code == 200
+    assert storage.health_calls == 1
+    assert calls["count"] == 0
+
+
+def test_classify_source_health_covers_each_state_and_legacy_rows():
+    statuses = [
+        _status(0, rss=[_result("Fresh")], rest=[_result("Quiet", item_count=0)]),
+        _status(
+            5,
+            rss=[
+                _result("Fresh"),
+                _result("Flaky", status="error", item_count=0, error="timeout"),
+            ],
+            x_results=[_result("Broken", status="error", item_count=0, error="auth")],
+            rest=[_result("Quiet", item_count=0)],
+        ),
+        _status(
+            10,
+            rss=[_result("Fresh"), _result("Flaky")],
+            x_results=[_result("Broken", status="error", item_count=0, error="auth")],
+            rest=[_result("Quiet", item_count=0)],
+        ),
+        _status(20, rss=[_result("Stale")]),
+    ]
+    legacy = CrawlStatus.from_dict(
+        {
+            "rss_results": [_result("Fresh").to_dict()],
+            "x_results": [],
+            "total_items": 1,
+            "execution_time": (NOW - timedelta(minutes=5)).isoformat(),
+        }
+    )
+    assert legacy.rest_results == []
+
+    rows = {
+        (row.source_type, row.name): row
+        for row in classify_source_health(
+            [
+                ("rss", "Fresh"),
+                ("rss", "Flaky"),
+                ("rss", "Stale"),
+                ("x", "Broken"),
+                ("rest_api", "Quiet"),
+                ("rest_api", "New"),
+            ],
+            statuses,
+            {("rss", "Fresh"): NOW - timedelta(minutes=4)},
+            NOW,
+        )
+    }
+
+    assert rows[("rss", "Fresh")].status == "ok"
+    assert rows[("rss", "Fresh")].last_ingested_at == NOW - timedelta(minutes=4)
+    assert rows[("rss", "Flaky")].status == "unstable"
+    assert rows[("rss", "Stale")].status == "down"
+    assert rows[("x", "Broken")].status == "down"
+    assert rows[("x", "Broken")].last_error == "auth"
+    assert rows[("rest_api", "Quiet")].status == "empty"
+    assert rows[("rest_api", "New")].status == "unknown"
+
+
+def test_crawl_status_round_trip_keeps_rest_results_and_reads_legacy_rows(tmp_path: Path):
+    manager = DataManager(StorageConfig(database_path=str(tmp_path / "crawl.db")))
+    try:
+        saved = CrawlStatus(
+            rss_results=[],
+            x_results=[],
+            rest_results=[
+                _result("Feed"),
+                _result("Down", status="error", item_count=0, error="boom"),
+            ],
+            total_items=1,
+            execution_time=NOW,
+        )
+        manager.save_crawl_status(saved)
+        loaded = manager.get_recent_crawl_statuses(NOW - timedelta(hours=1))
+        assert loaded[0].rest_results[0].source_name == "Feed"
+        assert loaded[0].rest_results[1].status == "error"
+
+        with manager._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO crawl_status
+                (execution_time, total_items, rss_results, x_results)
+                VALUES (?, ?, ?, ?)
+                """,
+                ((NOW - timedelta(minutes=1)).isoformat(), 0, "[]", "[]"),
+            )
+            conn.commit()
+
+        legacy = manager.get_latest_crawl_status()
+        assert legacy is not None
+        assert any(
+            item.rest_results == []
+            for item in manager.get_recent_crawl_statuses(NOW - timedelta(hours=1))
+        )
+    finally:
+        manager.close()
+
+
+def test_datasource_pages_create_reject_duplicate_and_block_delete(tmp_path: Path):
+    data_manager = DataManager(StorageConfig(database_path=str(tmp_path / "console.db")))
+    storage = ConsoleStorage(data_manager, SQLiteDataSourceRepository(data_manager))
+    client = _client(storage)
+    _login(client)
+
+    invalid = client.post(
+        "/datasources",
+        data={"source_type": "rss", "name": "CoinDesk", "rss_url": "not-a-url"},
+    )
+    assert invalid.status_code == 422
+    assert "url" in invalid.text.lower() or "http" in invalid.text.lower()
+
+    payload = {
+        "source_type": "rss",
+        "name": "CoinDesk",
+        "tags": "Markets, markets",
+        "rss_url": "https://www.coindesk.com/arc/outboundfeeds/rss",
+        "description": "news",
+    }
+    created = client.post("/datasources", data=payload, follow_redirects=True)
+    assert created.status_code == 200
+    assert "CoinDesk" in created.text
+    assert "https://www.coindesk.com/arc/outboundfeeds/rss" in created.text
+
+    duplicate = client.post("/datasources", data=payload)
+    assert duplicate.status_code == 409
+    assert "already exists" in duplicate.text
+
+    missing = client.post("/datasources/missing-id/delete", follow_redirects=True)
+    assert "数据源不存在" in missing.text
+
+    datasource = storage.list_datasources()[0]
+    job = IngestionJob.create(source_type="rss", source_name="CoinDesk")
+    data_manager.upsert_ingestion_job(
+        job_id=job.id,
+        source_type=job.source_type,
+        source_name=job.source_name,
+        scheduled_at=job.scheduled_at,
+        status=job.status,
+        metadata=job.metadata,
+    )
+    blocked = client.post(f"/datasources/{datasource.id}/delete", follow_redirects=True)
+    assert "Cannot delete" in blocked.text
+    assert storage.list_datasources()
+
+    summary = summarize_datasource_config(
+        DataSource.create(
+            name="API",
+            source_type="rest_api",
+            purpose="news",
+            config_payload={
+                "name": "API",
+                "endpoint": "https://example.com/feed?api_key=secret",
+                "method": "GET",
+                "headers": {"Authorization": "Bearer secret"},
+                "params": {},
+                "response_mapping": {
+                    "title_field": "title",
+                    "content_field": "body",
+                    "url_field": "url",
+                    "time_field": "time",
+                },
+            },
+        )
+    )
+    assert summary["endpoint"] == "https://example.com/feed"
+    assert "secret" not in json.dumps(summary)
+    data_manager.close()
+
+
+def test_logs_page_renders_railway_errors_and_reports_config_errors():
+    class _Logs:
+        def fetch_error_logs(self, hours, service_name):
+            assert hours == 1
+            assert service_name == ANALYSIS_SERVICE_NAME
+            return [
+                type(
+                    "Line",
+                    (),
+                    {
+                        "timestamp": "2026-12-02T11:00:00Z",
+                        "service_name": ANALYSIS_SERVICE_NAME,
+                        "severity": "error",
+                        "message": "database offline",
+                    },
+                )()
+            ]
+
+    client = _client(log_client_factory=lambda: _Logs())
+    _login(client)
+    page = client.get(f"/logs?hours=1&service={ANALYSIS_SERVICE_NAME}")
+    assert page.status_code == 200
+    assert "database offline" in page.text
+
+    def broken():
+        raise RailwayLogError("未配置 RAILWAY_API_TOKEN")
+
+    client = _client(log_client_factory=broken)
+    _login(client)
+    failed = client.get("/logs")
+    assert "未配置 RAILWAY_API_TOKEN" in failed.text
+    assert client.get("/").status_code == 200
+
+
+def test_railway_client_parses_error_logs_without_echoing_the_token():
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        requests.append(body)
+        assert request.headers["authorization"] == "Bearer super-secret-token"
+        if "ProjectServices" in body["query"]:
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "project": {
+                            "services": {
+                                "edges": [
+                                    {"node": {"id": ANALYSIS_ID, "name": ANALYSIS_SERVICE_NAME}},
+                                    {"node": {"id": INGESTION_ID, "name": INGESTION_SERVICE_NAME}},
+                                ]
+                            }
+                        }
+                    }
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "environmentLogs": [
+                        {
+                            "timestamp": "2026-12-02T11:59:00Z",
+                            "severity": "error",
+                            "message": json.dumps({"level": "ERROR", "message": "crawl failed"}),
+                            "tags": {"serviceId": INGESTION_ID},
+                        },
+                        {
+                            "timestamp": "2026-12-02T11:00:00Z",
+                            "severity": "info",
+                            "message": "ignore me",
+                            "tags": {"serviceId": ANALYSIS_ID},
+                        },
+                    ]
+                }
+            },
+        )
+
+    client = RailwayLogClient(
+        token="super-secret-token",
+        project_id="project",
+        environment_id="environment",
+        transport=httpx.MockTransport(handler),
+    )
+    lines = client.fetch_error_logs(hours=6, service_name="all", now=NOW.replace(tzinfo=None))
+    assert [line.message for line in lines] == ["crawl failed"]
+    assert lines[0].service_name == INGESTION_SERVICE_NAME
+    log_query = requests[1]
+    assert f"@service:{ANALYSIS_ID}" in log_query["variables"]["filter"]
+    assert "@level:error" in log_query["variables"]["filter"]
+    assert "super-secret-token" not in json.dumps(log_query)
+
+    denied = RailwayLogClient(
+        token="super-secret-token",
+        project_id="project",
+        environment_id="environment",
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                json={"errors": [{"message": "bad token super-secret-token"}]},
+            )
+        ),
+    )
+    with pytest.raises(RailwayLogError) as exc_info:
+        denied.fetch_error_logs(hours=6, now=NOW)
+    assert "super-secret-token" not in str(exc_info.value)
+
+    parsed = parse_environment_logs(
+        {
+            "data": {
+                "environmentLogs": [
+                    {
+                        "timestamp": "2026-12-02T11:00:00Z",
+                        "severity": "",
+                        "message": '{"level":"ERROR","message":"still an error"}',
+                        "tags": {"serviceId": ANALYSIS_ID},
+                    }
+                ]
+            }
+        },
+        {ANALYSIS_SERVICE_NAME: ANALYSIS_ID},
+    )
+    assert parsed[0].message == "still an error"

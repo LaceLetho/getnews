@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>爬取状态</h1>
+<p class="lede">最近 24 小时的爬取记录。REST 源要等新的爬取写入 <code>rest_results</code> 之后，才会离开「尚无记录」。</p>
+{% if error %}<p class="banner error">{{ error }}</p>{% endif %}
+{% if rows %}
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>状态</th>
+        <th>类型</th>
+        <th>名称</th>
+        <th>最近尝试</th>
+        <th>最近成功</th>
+        <th>最近条数</th>
+        <th>最近入库</th>
+        <th>失败 / 尝试</th>
+        <th>最近错误</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td><span class="badge status-{{ row.status }}">{{ row.label }}</span></td>
+        <td>{{ row.source_type }}</td>
+        <td>{{ row.name }}</td>
+        <td>{{ row.last_attempt_at }}</td>
+        <td>{{ row.last_success_at }}</td>
+        <td>{{ row.last_item_count }}</td>
+        <td>{{ row.last_ingested_at }}</td>
+        <td>{{ row.error_count }} / {{ row.attempt_count }}</td>
+        <td class="error-cell">{{ row.last_error }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% elif not error %}
+<p class="empty">还没有配置数据源。</p>
+{% endif %}
+{% endblock %}
