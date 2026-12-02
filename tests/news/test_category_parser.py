@@ -29,7 +29,10 @@ def test_parse_categories_from_prompt():
     
     # 验证包含其他主要分类
     assert "Whale" in categories
-    assert "Fed" in categories
+    assert "TraderView" in categories
+    assert categories["TraderView"].name == "交易观点"
+    assert categories["TraderView"].emoji == "🎯"
+    assert "MacroLiquidity" in categories
     assert "Regulation" in categories
     assert "NewProject" in categories
     assert "BlackSwan" in categories
@@ -63,8 +66,10 @@ def test_get_category_emoji_map():
     assert "大户动向" in emoji_map
     assert emoji_map["大户动向"] == "🐋"
     
-    assert "利率事件" in emoji_map
-    assert emoji_map["利率事件"] == "📊"
+    assert "宏观流动性" in emoji_map
+    assert emoji_map["宏观流动性"] == "📊"
+    assert "交易观点" in emoji_map
+    assert emoji_map["交易观点"] == "🎯"
     
     # 验证不包含Security
     assert "安全事件" not in emoji_map
@@ -104,8 +109,9 @@ def test_get_category_names():
     
     # 验证包含其他主要分类
     assert "大户动向" in names
-    assert "利率事件" in names
-    assert "美国政府监管政策" in names
+    assert "宏观流动性" in names
+    assert "监管政策" in names
+    assert "交易观点" in names
 
 
 def test_get_category_by_name():

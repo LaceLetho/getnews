@@ -37,7 +37,9 @@ class CategoryParser:
     # 默认emoji映射（作为后备）
     DEFAULT_EMOJI_MAP = {
         "AlphaInsight": "🧠",
-        "CorrelatedAssets": "📈",
+        "TraderView": "🎯",
+        "Stock": "📈",
+        "CorrelatedAssets": "📈",  # 保留以防旧分类键
         "Whale": "🐋",
         "MacroLiquidity": "📊",
         "Regulation": "🏛️",
@@ -53,7 +55,9 @@ class CategoryParser:
     # 英文key到中文名称的映射（从描述推断）
     KEY_TO_CHINESE_NAME = {
         "AlphaInsight": "深度洞察",
-        "CorrelatedAssets": "相关资产",
+        "TraderView": "交易观点",
+        "Stock": "科技股",
+        "CorrelatedAssets": "科技股",  # 保留以防旧分类键
         "Whale": "大户动向",
         "MacroLiquidity": "宏观流动性",
         "Regulation": "监管政策",
