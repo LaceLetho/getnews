@@ -354,7 +354,8 @@ def test_railway_client_parses_error_logs_without_echoing_the_token():
     def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content.decode("utf-8"))
         requests.append(body)
-        assert request.headers["authorization"] == "Bearer super-secret-token"
+        assert request.headers["project-access-token"] == "super-secret-token"
+        assert "authorization" not in request.headers
         if "ProjectServices" in body["query"]:
             return httpx.Response(
                 200,

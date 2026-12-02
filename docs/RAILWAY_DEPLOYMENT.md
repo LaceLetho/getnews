@@ -50,10 +50,10 @@ GROK_API_KEY=<your-grok-key>
 **`crypto-news-console`**:
 ```
 CONSOLE_PASSWORD=<personal-login-password>
-RAILWAY_API_TOKEN=<token-that-can-read-project-logs>
+RAILWAY_API_TOKEN=<project-token-for-this-environment>
 ```
 
-`RAILWAY_PROJECT_ID` and `RAILWAY_ENVIRONMENT_ID` are injected by Railway. The token is used only when the error-log page is opened. Point this service at `railway.console.toml` so `sleepApplication` is set for the console service alone. Do not put `sleepApplication` in the root `railway.toml`; that file is shared with ingestion, which must stay awake.
+`RAILWAY_PROJECT_ID` and `RAILWAY_ENVIRONMENT_ID` are injected by Railway. Create `RAILWAY_API_TOKEN` as a project token in this project's token settings, scoped to the console service's environment. The log page sends that token in the `Project-Access-Token` header, and only when that page is opened. Point this service at `railway.console.toml` so `sleepApplication` is set for the console service alone. Do not put `sleepApplication` in the root `railway.toml`; that file is shared with ingestion, which must stay awake.
 
 Give the console service its own public domain. Do not attach an uptime monitor, and do not set a healthcheck path that queries the database. `GET /health` only reports that the process is up.
 

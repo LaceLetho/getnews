@@ -284,7 +284,7 @@ Telegram commands reject inline authentication secrets. The `rest_api` payload c
 ### `console`
 
 - `CONSOLE_PASSWORD` - login password for the personal monitoring page
-- `RAILWAY_API_TOKEN` - read-only token used only when the error-log page is opened
+- `RAILWAY_API_TOKEN` - project token for this environment, sent as `Project-Access-Token` only when the error-log page is opened
 - `DATABASE_URL` - shared PostgreSQL/pgvector connection string
 
 ## Important Notes

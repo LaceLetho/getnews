@@ -141,7 +141,7 @@ class RailwayLogClient:
                     RAILWAY_GRAPHQL_URL,
                     json={"query": query, "variables": dict(variables)},
                     headers={
-                        "Authorization": f"Bearer {self._token}",
+                        "Project-Access-Token": self._token,
                         "Content-Type": "application/json",
                     },
                 )
