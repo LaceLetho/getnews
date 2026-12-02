@@ -6,7 +6,6 @@
 
 import json
 import logging
-from collections.abc import Callable
 from typing import Dict, Any, List, Optional, Union
 from dataclasses import dataclass
 from pathlib import Path
@@ -275,7 +274,6 @@ class StructuredOutputManager:
         batch_mode: bool = False,
         enable_web_search: bool = False,
         conversation_id: Optional[str] = None,
-        usage_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         extra_body: Optional[Dict[str, Any]] = None,
     ) -> Union[StructuredAnalysisResult, BatchAnalysisResult]:
         """
@@ -290,7 +288,6 @@ class StructuredOutputManager:
             batch_mode: 是否批量模式（返回列表）
             enable_web_search: 是否启用web_search工具（仅Grok支持）
             conversation_id: 会话ID（用于提高缓存命中率）
-            usage_callback: token使用情况回调函数
             extra_body: 额外的请求体参数（如thinking_level配置）
 
         Returns:
@@ -312,7 +309,6 @@ class StructuredOutputManager:
                     temperature,
                     batch_mode,
                     conversation_id,
-                    usage_callback,
                     extra_body=extra_body,
                 )
             if provider == "deepseek":
@@ -323,7 +319,6 @@ class StructuredOutputManager:
                     temperature,
                     batch_mode,
                     conversation_id,
-                    usage_callback,
                     extra_body=extra_body,
                 )
             return self._force_with_web_search(
@@ -333,7 +328,6 @@ class StructuredOutputManager:
                 temperature,
                 batch_mode,
                 conversation_id,
-                usage_callback,
                 extra_body=extra_body,
             )
 
@@ -348,7 +342,6 @@ class StructuredOutputManager:
                 batch_mode,
                 enable_web_search=False,
                 conversation_id=conversation_id,
-                usage_callback=usage_callback,
                 extra_body=extra_body,
             )
 
@@ -363,7 +356,6 @@ class StructuredOutputManager:
                 batch_mode,
                 enable_web_search=False,
                 conversation_id=conversation_id,
-                usage_callback=usage_callback,
             )
         else:
             return self._force_with_native_json(
@@ -375,7 +367,6 @@ class StructuredOutputManager:
                 batch_mode,
                 enable_web_search=False,
                 conversation_id=conversation_id,
-                usage_callback=usage_callback,
                 extra_body=extra_body,
             )
 
@@ -387,7 +378,6 @@ class StructuredOutputManager:
         temperature: float,
         batch_mode: bool,
         conversation_id: Optional[str] = None,
-        usage_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         extra_body: Optional[Dict[str, Any]] = None,
     ) -> Union[StructuredAnalysisResult, BatchAnalysisResult]:
         """
@@ -433,29 +423,6 @@ class StructuredOutputManager:
             with llm_sdk_debug_logging(self.config):
                 # 使用responses.parse API
                 response = llm_client.responses.parse(**parse_params)
-
-            # 提取token使用情况
-            if usage_callback and hasattr(response, "usage") and response.usage:
-                # 打印完整的usage信息到日志
-                logger.info(f"Token使用情况: {response.usage.to_json()}")
-
-                # 从 input_tokens_details 中提取 cached_tokens
-                cached_tokens = 0
-                if hasattr(response.usage, "input_tokens_details"):
-                    input_details = getattr(response.usage, "input_tokens_details", {})
-                    if isinstance(input_details, dict):
-                        cached_tokens = input_details.get("cached_tokens", 0)
-                    else:
-                        cached_tokens = getattr(input_details, "cached_tokens", 0)
-
-                usage_data = {
-                    "model": model,
-                    "prompt_tokens": getattr(response.usage, "input_tokens", 0),
-                    "completion_tokens": getattr(response.usage, "output_tokens", 0),
-                    "total_tokens": getattr(response.usage, "total_tokens", 0),
-                    "cached_tokens": cached_tokens,
-                }
-                usage_callback(usage_data)
 
             # 获取解析后的结果
             result = response.output_parsed
@@ -534,7 +501,6 @@ class StructuredOutputManager:
         temperature: float,
         batch_mode: bool,
         conversation_id: Optional[str] = None,
-        usage_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         extra_body: Optional[Dict[str, Any]] = None,
     ) -> Union[StructuredAnalysisResult, BatchAnalysisResult]:
         """DeepSeek 服务端网页搜索。搜索在服务端执行，客户端不回传工具结果。"""
@@ -563,17 +529,6 @@ class StructuredOutputManager:
             response,
             enabled=debug_enabled,
         )
-        if usage_callback and getattr(response, "usage", None):
-            usage = response.usage
-            usage_callback(
-                {
-                    "model": model,
-                    "prompt_tokens": getattr(usage, "prompt_tokens", 0),
-                    "completion_tokens": getattr(usage, "completion_tokens", 0),
-                    "total_tokens": getattr(usage, "total_tokens", 0),
-                    "cached_tokens": getattr(usage, "cached_tokens", 0) or 0,
-                }
-            )
 
         message = response.choices[0].message
         content = getattr(message, "content", None) or getattr(message, "reasoning_content", None) or ""
@@ -604,7 +559,6 @@ class StructuredOutputManager:
         temperature: float,
         batch_mode: bool,
         conversation_id: Optional[str] = None,
-        usage_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         extra_body: Optional[Dict[str, Any]] = None,
     ) -> Union[StructuredAnalysisResult, BatchAnalysisResult]:
         """
@@ -661,32 +615,6 @@ class StructuredOutputManager:
             final_message = None
             final_reasoning = None
             max_tool_rounds = 3
-            usage_accumulator = {
-                "prompt_tokens": 0,
-                "completion_tokens": 0,
-                "total_tokens": 0,
-                "cached_tokens": 0,
-            }
-
-            def accumulate_usage(resp: Any) -> None:
-                usage = getattr(resp, "usage", None)
-                if not usage:
-                    return
-
-                usage_accumulator["prompt_tokens"] += getattr(usage, "prompt_tokens", 0)
-                usage_accumulator["completion_tokens"] += getattr(usage, "completion_tokens", 0)
-                usage_accumulator["total_tokens"] += getattr(usage, "total_tokens", 0)
-
-                cached_tokens = getattr(usage, "cached_tokens", None)
-                if cached_tokens is None:
-                    input_tokens_details = getattr(usage, "input_tokens_details", None)
-                    if isinstance(input_tokens_details, dict):
-                        cached_tokens = input_tokens_details.get("cached_tokens", 0)
-                    else:
-                        cached_tokens = getattr(input_tokens_details, "cached_tokens", 0)
-                usage_accumulator["cached_tokens"] += cached_tokens or 0
-
-            accumulate_usage(response)
 
             reasoning_content = None
             for round_index in range(max_tool_rounds):
@@ -760,7 +688,6 @@ class StructuredOutputManager:
                         current_response,
                         enabled=debug_enabled,
                     )
-                    accumulate_usage(current_response)
                     continue
 
                 final_message = message
@@ -776,11 +703,6 @@ class StructuredOutputManager:
             if not content and final_reasoning:
                 logger.warning("Kimi content 为空，尝试从 reasoning_content 中提取 JSON")
                 content = final_reasoning
-
-            # 提取token使用情况
-            if usage_callback and any(usage_accumulator.values()):
-                usage_data = {"model": model, **usage_accumulator}
-                usage_callback(usage_data)
 
             parse_candidates: List[str] = []
 
@@ -955,7 +877,6 @@ class StructuredOutputManager:
         batch_mode: bool,
         enable_web_search: bool = False,
         conversation_id: Optional[str] = None,
-        usage_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> Union[StructuredAnalysisResult, BatchAnalysisResult]:
         """使用instructor库强制结构化输出"""
         try:
@@ -1026,7 +947,6 @@ class StructuredOutputManager:
         batch_mode: bool,
         enable_web_search: bool = False,
         conversation_id: Optional[str] = None,
-        usage_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         extra_body: Optional[Dict[str, Any]] = None,
     ) -> Union[StructuredAnalysisResult, BatchAnalysisResult]:
         """使用原生JSON模式强制结构化输出"""
@@ -1058,26 +978,6 @@ class StructuredOutputManager:
 
             # 调用LLM
             response = llm_client.chat.completions.create(**call_params)
-
-            if usage_callback and hasattr(response, "usage") and response.usage:
-                usage = response.usage
-                cached_tokens = getattr(usage, "cached_tokens", None)
-                if cached_tokens is None:
-                    input_tokens_details = getattr(usage, "input_tokens_details", None)
-                    if isinstance(input_tokens_details, dict):
-                        cached_tokens = input_tokens_details.get("cached_tokens", 0)
-                    else:
-                        cached_tokens = getattr(input_tokens_details, "cached_tokens", 0)
-
-                usage_callback(
-                    {
-                        "model": model,
-                        "prompt_tokens": getattr(usage, "prompt_tokens", 0),
-                        "completion_tokens": getattr(usage, "completion_tokens", 0),
-                        "total_tokens": getattr(usage, "total_tokens", 0),
-                        "cached_tokens": cached_tokens or 0,
-                    }
-                )
 
             # 解析响应
             content = response.choices[0].message.content

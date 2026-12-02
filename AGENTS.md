@@ -29,7 +29,7 @@ This repo is a single package. News crawling, datasource management, and news an
 | Primary Data Models | ContentItem, AnalysisResult |
 | Source Types | rss, x, rest_api (`DataSourcePurpose.NEWS`) |
 | API Surfaces | /analyze, /semantic-search, /datasources |
-| Telegram Commands | /news_analyze, /news_market, /semantic_search, /news_tokens, /datasource_* |
+| Telegram Commands | /news_analyze, /news_market, /semantic_search, /datasource_* |
 | Primary Modules | crawlers/, analyzers/, reporters/, semantic_search/ |
 | Shared Infrastructure | execution_coordinator.py, storage/, config/, models.py, domain/, utils/, PostgreSQL, pgvector, LLM/embedding providers |
 
@@ -37,7 +37,7 @@ Runtime modes: `analysis-service`, `api-only`, `ingestion`, `embedding-backfill`
 
 ## Agent Boundary Rules
 
-1. **News commands analyze ContentItem records.** `/news_analyze`, `/news_market`, and `/news_tokens`, plus their HTTP equivalents, operate on crawled news and produce AnalysisResult and Markdown reports.
+1. **News commands analyze ContentItem records.** `/news_analyze` and `/news_market`, plus their HTTP equivalents, operate on crawled news and produce AnalysisResult and Markdown reports.
 
 2. **Semantic search reads `content_items`.** `/semantic_search` and `POST /semantic-search` return `UnifiedSemanticSearchHit` records with `source_domain` `news` and a news `source_breakdown`.
 

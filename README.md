@@ -230,7 +230,6 @@ uv run flake8 crypto_news_analyzer/
 - `/semantic_search <hours> <topic>` - 语义搜索新闻，返回 `source_breakdown`
 - `/news_market` - 获取当前市场快照
 - `/status` - 查询系统运行状态
-- `/news_tokens` - 查看token使用统计
 - `/help` - 显示帮助信息
 
 ### 多用户授权机制

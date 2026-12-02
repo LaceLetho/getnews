@@ -12,7 +12,7 @@ RSS/X/REST → ContentItem → LLMAnalyzer → ReportGenerator (Markdown)
 - **Primary data models:** `ContentItem`, `AnalysisResult`
 - **Primary modules:** `crawlers/`, `analyzers/`, `reporters/`, `semantic_search/`
 - **API surfaces:** `POST /analyze`, `POST /semantic-search`, `GET/POST/DELETE /datasources`
-- **Telegram commands:** `/news_analyze`, `/news_market`, `/semantic_search`, `/news_tokens`, `/datasource_*`
+- **Telegram commands:** `/news_analyze`, `/news_market`, `/semantic_search`, `/datasource_*`
 
 Semantic search reads `content_items` through pgvector. Hits use `source_domain` `news`.
 
