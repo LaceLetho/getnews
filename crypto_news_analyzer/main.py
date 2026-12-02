@@ -16,6 +16,7 @@ SUPPORTED_RUNTIME_MODES = (
     "api-only",
     "ingestion",
     "embedding-backfill",
+    "console",
 )
 DEFAULT_RUNTIME_MODE = "analysis-service"
 
@@ -39,7 +40,8 @@ def build_argument_parser() -> argparse.ArgumentParser:
         help=(
             "运行模式: analysis-service=公网分析服务(API+Telegram，无调度器，生产默认), "
             "api-only=仅API服务(隔离用途), ingestion=仅数据摄取服务, "
-            "embedding-backfill=一次性历史Embedding回填。"
+            "embedding-backfill=一次性历史Embedding回填, "
+            "console=个人监控与数据源管理页(无后台任务，可休眠)。"
         ),
     )
     parser.add_argument("--config", default="./config.jsonc", help="配置文件路径")
@@ -85,6 +87,8 @@ def main():
                 batch_size=args.batch_size,
                 limit=args.limit,
             )
+        elif args.mode == "console":
+            exit_code = run_console_service(args.config)
         else:
             logger.error(f"不支持的运行模式: {args.mode}")
             exit_code = 1
@@ -180,6 +184,31 @@ def run_ingestion_loop(config_path: str = "./config.jsonc") -> int:
         return 0
     except Exception as e:
         logger.error(f"数据摄取循环模式启动失败: {e}")
+        return 1
+
+
+def run_console_service(config_path: str = "./config.jsonc") -> int:
+    """运行个人监控页。没有调度器、Telegram 或日志轮询，便于 Railway 休眠。"""
+    import uvicorn
+
+    from .console.app import create_console_app
+
+    logger = logging.getLogger(__name__)
+    password = os.environ.get("CONSOLE_PASSWORD", "")
+    if not password.strip():
+        logger.error("CONSOLE_PASSWORD 未设置，拒绝启动 console 服务")
+        return 1
+
+    try:
+        os.environ["CRYPTO_NEWS_RUNTIME_MODE"] = "console"
+        app = create_console_app(config_path=config_path, password=password)
+        host = os.environ.get("API_HOST", "0.0.0.0")
+        port = int(os.environ.get("API_PORT", "8080"))
+        logger.info("console 服务启动在 %s:%s（无后台任务）", host, port)
+        uvicorn.run(app, host=host, port=port)
+        return 0
+    except Exception as exc:
+        logger.error("console 服务启动失败: %s", exc)
         return 1
 
 

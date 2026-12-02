@@ -496,7 +496,6 @@ class MainController:
         # 内置数据源已在模块导入时自动注册（见 crawlers/__init__.py）
         return config_data
 
-
     def _initialize_embedding_service(self) -> None:
         if self.config_manager is None or self.data_manager is None:
             raise ValueError("配置管理器或数据管理器未初始化")
@@ -1109,15 +1108,32 @@ class MainController:
                             )
                         )
 
+            rest_results = []
             rest_api_sources = self.config_manager.get_rest_api_sources()
             for rest_api_source in rest_api_sources:
                 try:
                     crawler = factory.create_source("rest_api", time_window_hours)
                     items = crawler.crawl(rest_api_source.to_dict())
                     all_content_items.extend(items)
+                    rest_results.append(
+                        CrawlResult(
+                            source_name=rest_api_source.name,
+                            status="success",
+                            item_count=len(items),
+                            error_message=None,
+                        )
+                    )
                 except Exception as e:
                     error_msg = f"REST API源 {rest_api_source.name} 爬取失败: {str(e)}"
                     self.logger.warning(error_msg)
+                    rest_results.append(
+                        CrawlResult(
+                            source_name=rest_api_source.name,
+                            status="error",
+                            item_count=0,
+                            error_message=str(e).strip() or "unknown error",
+                        )
+                    )
 
             # 数据去重和存储
             added_count = 0
@@ -1132,6 +1148,7 @@ class MainController:
             crawl_status = CrawlStatus(
                 rss_results=rss_results,
                 x_results=x_results,
+                rest_results=rest_results,
                 total_items=len(all_content_items),
                 execution_time=datetime.now(),
             )

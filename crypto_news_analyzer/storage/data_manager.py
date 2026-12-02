@@ -125,6 +125,7 @@ class DataManager:
                         total_items INTEGER NOT NULL,
                         rss_results JSONB NOT NULL,
                         x_results JSONB NOT NULL,
+                        rest_results JSONB,
                         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
                     )
                     """)
@@ -272,6 +273,7 @@ class DataManager:
                         total_items INTEGER NOT NULL,
                         rss_results TEXT NOT NULL,
                         x_results TEXT NOT NULL,
+                        rest_results TEXT,
                         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
                     )
                 """)
@@ -418,9 +420,20 @@ class DataManager:
                 ON datasource_tags (tag)
             """)
 
+            self._ensure_crawl_status_rest_results(cursor)
             conn.commit()
             logger.info("数据库表结构初始化完成")
 
+    def _ensure_crawl_status_rest_results(self, cursor: Any) -> None:
+        """Add rest_results to crawl_status databases created before REST tracking."""
+        if self.backend == "postgres":
+            cursor.execute("ALTER TABLE crawl_status ADD COLUMN IF NOT EXISTS rest_results JSONB")
+            return
+
+        cursor.execute("PRAGMA table_info(crawl_status)")
+        column_names = {row[1] for row in cursor.fetchall()}
+        if "rest_results" not in column_names:
+            cursor.execute("ALTER TABLE crawl_status ADD COLUMN rest_results TEXT")
 
     @contextmanager
     def _get_connection(self):
@@ -878,14 +891,15 @@ class DataManager:
                 cursor.execute(
                     self._sql("""
                     INSERT INTO crawl_status
-                    (execution_time, total_items, rss_results, x_results)
-                    VALUES (?, ?, ?, ?)
+                    (execution_time, total_items, rss_results, x_results, rest_results)
+                    VALUES (?, ?, ?, ?, ?)
                 """),
                     (
                         status.execution_time.isoformat(),
                         status.total_items,
                         json.dumps([result.to_dict() for result in status.rss_results]),
                         json.dumps([result.to_dict() for result in status.x_results]),
+                        json.dumps([result.to_dict() for result in status.rest_results]),
                     ),
                 )
 
@@ -912,30 +926,97 @@ class DataManager:
             if not row:
                 return None
 
-            try:
-                from ..models import CrawlResult
+            return self._crawl_status_from_row(row)
 
-                rss_payload = row["rss_results"]
-                if isinstance(rss_payload, str):
-                    rss_payload = json.loads(rss_payload)
+    def get_recent_crawl_statuses(self, since: datetime, limit: int = 500) -> List[CrawlStatus]:
+        """Return crawl status rows at or after `since`, newest first."""
+        since_param = since if self.backend == "postgres" else since.isoformat()
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                self._sql("""
+                    SELECT * FROM crawl_status
+                    WHERE execution_time >= ?
+                    ORDER BY execution_time DESC
+                    LIMIT ?
+                """),
+                (since_param, limit),
+            )
+            rows = cursor.fetchall()
 
-                x_payload = row["x_results"]
-                if isinstance(x_payload, str):
-                    x_payload = json.loads(x_payload)
+        statuses: List[CrawlStatus] = []
+        for row in rows:
+            status = self._crawl_status_from_row(row)
+            if status is not None:
+                statuses.append(status)
+        return statuses
 
-                rss_results = [CrawlResult.from_dict(r) for r in rss_payload]
-                x_results = [CrawlResult.from_dict(r) for r in x_payload]
+    def get_content_activity_since(self, since: datetime) -> List[Dict[str, Any]]:
+        """Summarize content ingested at or after `since`, grouped by source."""
+        since_param = since if self.backend == "postgres" else since.isoformat()
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                self._sql("""
+                    SELECT source_type,
+                           source_name,
+                           MAX(created_at) AS last_created_at,
+                           COUNT(*) AS item_count
+                    FROM content_items
+                    WHERE created_at >= ?
+                    GROUP BY source_type, source_name
+                """),
+                (since_param,),
+            )
+            rows = cursor.fetchall()
 
-                return CrawlStatus(
-                    rss_results=rss_results,
-                    x_results=x_results,
-                    total_items=row["total_items"],
-                    execution_time=self._coerce_loaded_datetime(row["execution_time"]),
-                )
+        activity: List[Dict[str, Any]] = []
+        for row in rows:
+            activity.append(
+                {
+                    "source_type": row["source_type"],
+                    "source_name": row["source_name"],
+                    "last_created_at": self._coerce_loaded_datetime(row["last_created_at"]),
+                    "item_count": int(row["item_count"]),
+                }
+            )
+        return activity
 
-            except Exception as e:
-                logger.error(f"解析爬取状态失败: {e}")
-                return None
+    def _crawl_status_from_row(self, row: Any) -> Optional[CrawlStatus]:
+        """Build a CrawlStatus from a database row, treating missing REST data as empty."""
+        if not row:
+            return None
+
+        try:
+            return CrawlStatus(
+                rss_results=self._parse_crawl_results(self._row_value(row, "rss_results")),
+                x_results=self._parse_crawl_results(self._row_value(row, "x_results")),
+                rest_results=self._parse_crawl_results(self._row_value(row, "rest_results")),
+                total_items=row["total_items"],
+                execution_time=self._coerce_loaded_datetime(row["execution_time"]),
+            )
+        except Exception as e:
+            logger.error(f"解析爬取状态失败: {e}")
+            return None
+
+    @staticmethod
+    def _row_value(row: Any, key: str) -> Any:
+        try:
+            return row[key]
+        except (KeyError, IndexError, TypeError):
+            return None
+
+    @staticmethod
+    def _parse_crawl_results(payload: Any) -> List[Any]:
+        from ..models import CrawlResult
+
+        if payload is None or payload == "":
+            return []
+        if isinstance(payload, str):
+            payload = json.loads(payload)
+        if not isinstance(payload, list):
+            return []
+        return [CrawlResult.from_dict(item) for item in payload]
 
     def export_data(self, format: str = "json", time_window_hours: Optional[int] = None) -> str:
         """
@@ -1607,9 +1688,7 @@ class DataManager:
             cursor.execute(sql, tuple(params))
             return self._build_unified_hits(cursor.fetchall())
 
-    def _build_unified_hits(
-        self, rows: List[Dict[str, Any]]
-    ) -> "List[UnifiedSemanticSearchHit]":
+    def _build_unified_hits(self, rows: List[Dict[str, Any]]) -> "List[UnifiedSemanticSearchHit]":
         """Convert raw UNION ALL dict rows into UnifiedSemanticSearchHit instances."""
         from ..semantic_search.models import UnifiedSemanticSearchHit
 
@@ -1637,7 +1716,9 @@ class DataManager:
                     id=str(row.get("id", "")),
                     source_type=str(row.get("source_type", "")),
                     source_name=str(row.get("source_name", "")),
-                    source_id=str(row.get("source_id")) if row.get("source_id") is not None else None,
+                    source_id=(
+                        str(row.get("source_id")) if row.get("source_id") is not None else None
+                    ),
                     title=str(row.get("title", "")),
                     content_excerpt=str(row.get("content_excerpt", "")),
                     url=str(row.get("url")) if row.get("url") is not None else None,
@@ -2348,7 +2429,6 @@ class DataManager:
         if isinstance(value, datetime):
             return value.isoformat()
         return value
-
 
     def _serialize_analysis_job_row(self, row: Any) -> Dict[str, Any]:
         def _serialize_datetime(value: Any) -> Any:

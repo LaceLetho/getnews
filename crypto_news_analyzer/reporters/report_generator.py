@@ -14,13 +14,13 @@ from ..analyzers.structured_output_manager import StructuredAnalysisResult
 from .telegram_formatter import TelegramFormatter, FormattingConfig
 from ..utils.timezone_utils import now_utc8
 
-
 logger = logging.getLogger(__name__)
 
 
 @dataclass
 class AnalyzedData:
     """分析后的数据容器"""
+
     categorized_items: Dict[str, List[StructuredAnalysisResult]]
     time_window_hours: int
     start_time: datetime
@@ -46,7 +46,7 @@ class ReportGenerator:
         self,
         telegram_formatter: Optional[TelegramFormatter] = None,
         omit_empty_categories: bool = True,
-        prompt_file_path: str = "./prompts/analysis_prompt.md"
+        prompt_file_path: str = "./prompts/analysis_prompt.md",
     ):
         """
         初始化报告生成器
@@ -63,6 +63,7 @@ class ReportGenerator:
         # 从提示词文件动态加载分类定义
         try:
             from crypto_news_analyzer.analyzers.category_parser import get_category_parser
+
             parser = get_category_parser(prompt_file_path)
             self.category_definitions = parser.parse_categories()
             self.logger.info(f"从提示词文件加载了 {len(self.category_definitions)} 个分类定义")
@@ -72,19 +73,13 @@ class ReportGenerator:
             self.category_definitions = {}
 
         # 构建英文key到emoji的映射（用于快速查找）
-        self.category_emojis = {
-            cat.key: cat.emoji for cat in self.category_definitions.values()
-        }
+        self.category_emojis = {cat.key: cat.emoji for cat in self.category_definitions.values()}
         # 同时支持中文名称查找
-        self.category_emojis.update({
-            cat.name: cat.emoji for cat in self.category_definitions.values()
-        })
+        self.category_emojis.update(
+            {cat.name: cat.emoji for cat in self.category_definitions.values()}
+        )
 
-    def generate_telegram_report(
-        self,
-        data: AnalyzedData,
-        status: CrawlStatus
-    ) -> str:
+    def generate_telegram_report(self, data: AnalyzedData, status: CrawlStatus) -> str:
         """
         生成适配Telegram格式的完整报告
 
@@ -102,19 +97,13 @@ class ReportGenerator:
         report_sections = []
 
         # 1. 报告头部（时间窗口和时间范围）
-        header = self.generate_report_header(
-            data.time_window_hours,
-            data.start_time,
-            data.end_time
-        )
+        header = self.generate_report_header(data.time_window_hours, data.start_time, data.end_time)
         report_sections.append(header)
 
         # 2. 数据源爬取状态 - 已移除，不再生成此部分
 
         # 3. 动态分类内容部分
-        category_sections = self.generate_dynamic_category_sections(
-            data.categorized_items
-        )
+        category_sections = self.generate_dynamic_category_sections(data.categorized_items)
         report_sections.extend(category_sections)
 
         # 4. 添加模型信息说明
@@ -137,10 +126,7 @@ class ReportGenerator:
         return full_report
 
     def generate_report_header(
-        self,
-        time_window: int,
-        start_time: datetime,
-        end_time: datetime
+        self, time_window: int, start_time: datetime, end_time: datetime
     ) -> str:
         """
         生成报告头部
@@ -185,10 +171,7 @@ class ReportGenerator:
             status_lines.append("*RSS订阅源*:")
             for result in status.rss_results:
                 status_line = self.formatter.format_data_source_status(
-                    result.source_name,
-                    result.status,
-                    result.item_count,
-                    result.error_message
+                    result.source_name, result.status, result.item_count, result.error_message
                 )
                 status_lines.append(status_line)
 
@@ -197,10 +180,18 @@ class ReportGenerator:
             status_lines.append("\n*X/Twitter源*:")
             for result in status.x_results:
                 status_line = self.formatter.format_data_source_status(
+                    result.source_name, result.status, result.item_count, result.error_message
+                )
+                status_lines.append(status_line)
+
+        if status.rest_results:
+            status_lines.append("\n*REST API源*:")
+            for result in status.rest_results:
+                status_line = self.formatter.format_data_source_status(
                     result.source_name,
                     result.status,
                     result.item_count,
-                    result.error_message
+                    result.error_message,
                 )
                 status_lines.append(status_line)
 
@@ -220,8 +211,7 @@ class ReportGenerator:
         return section_title + "\n".join(status_lines)
 
     def generate_dynamic_category_sections(
-        self,
-        categorized_items: Dict[str, List[StructuredAnalysisResult]]
+        self, categorized_items: Dict[str, List[StructuredAnalysisResult]]
     ) -> List[str]:
         """
         生成动态分类内容部分
@@ -253,11 +243,7 @@ class ReportGenerator:
 
         # 按分类生成章节
         # 排序：按每个分类的内容数量降序
-        sorted_categories = sorted(
-            categorized_items.items(),
-            key=lambda x: len(x[1]),
-            reverse=True
-        )
+        sorted_categories = sorted(categorized_items.items(), key=lambda x: len(x[1]), reverse=True)
 
         for category_name, items in sorted_categories:
             if items or not self.omit_empty_categories:
@@ -267,9 +253,7 @@ class ReportGenerator:
         return sections
 
     def generate_category_section(
-        self,
-        category_name: str,
-        items: List[StructuredAnalysisResult]
+        self, category_name: str, items: List[StructuredAnalysisResult]
     ) -> str:
         """
         生成单个分类章节
@@ -295,11 +279,7 @@ class ReportGenerator:
             display_name = self.category_definitions[category_name].name
 
         # 分类标题
-        section_header = self.formatter.format_category_section(
-            display_name,
-            len(items),
-            emoji
-        )
+        section_header = self.formatter.format_category_section(display_name, len(items), emoji)
 
         # 如果没有内容
         if not items:
@@ -316,11 +296,7 @@ class ReportGenerator:
 
         return section_content
 
-    def format_message_item(
-        self,
-        item: StructuredAnalysisResult,
-        index: int
-    ) -> str:
+    def format_message_item(self, item: StructuredAnalysisResult, index: int) -> str:
         """
         格式化单条消息项
 
@@ -344,7 +320,7 @@ class ReportGenerator:
             title=item.title,
             body=item.body,
             source_url=item.source,
-            related_sources=item.related_sources
+            related_sources=item.related_sources,
         )
 
         # 添加序号
@@ -353,8 +329,7 @@ class ReportGenerator:
         return formatted_with_index
 
     def handle_empty_categories(
-        self,
-        categories: Dict[str, List[StructuredAnalysisResult]]
+        self, categories: Dict[str, List[StructuredAnalysisResult]]
     ) -> Dict[str, List[StructuredAnalysisResult]]:
         """
         处理空分类
@@ -373,11 +348,7 @@ class ReportGenerator:
             return categories
 
         # 移除空分类
-        non_empty_categories = {
-            name: items
-            for name, items in categories.items()
-            if items
-        }
+        non_empty_categories = {name: items for name, items in categories.items() if items}
 
         removed_count = len(categories) - len(non_empty_categories)
         if removed_count > 0:
@@ -480,7 +451,7 @@ class ReportGenerator:
 def create_report_generator(
     include_market_snapshot: bool = True,
     omit_empty_categories: bool = True,
-    max_message_length: int = 4096
+    max_message_length: int = 4096,
 ) -> ReportGenerator:
     """
     创建报告生成器实例
@@ -494,21 +465,18 @@ def create_report_generator(
         ReportGenerator实例
     """
     formatter_config = FormattingConfig(
-        max_message_length=max_message_length,
-        preserve_formatting=True,
-        optimize_for_mobile=True
+        max_message_length=max_message_length, preserve_formatting=True, optimize_for_mobile=True
     )
 
     formatter = TelegramFormatter(formatter_config)
 
     return ReportGenerator(
-        telegram_formatter=formatter,
-        omit_empty_categories=omit_empty_categories
+        telegram_formatter=formatter, omit_empty_categories=omit_empty_categories
     )
 
 
 def categorize_analysis_results(
-    results: List[StructuredAnalysisResult]
+    results: List[StructuredAnalysisResult],
 ) -> Dict[str, List[StructuredAnalysisResult]]:
     """
     将分析结果按分类组织
@@ -534,7 +502,7 @@ def create_analyzed_data(
     categorized_items: Dict[str, List[StructuredAnalysisResult]],
     analysis_results: List[StructuredAnalysisResult],
     time_window_hours: int,
-    model_info: Optional[str] = None
+    model_info: Optional[str] = None,
 ) -> AnalyzedData:
     """
     创建分析数据对象
@@ -557,5 +525,5 @@ def create_analyzed_data(
         start_time=start_time,
         end_time=now,
         total_items=len(analysis_results),
-        model_info=model_info
+        model_info=model_info,
     )
