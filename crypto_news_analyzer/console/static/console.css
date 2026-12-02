@@ -167,9 +167,20 @@ th, td {
   border-bottom: 1px solid var(--line);
 }
 
-th { color: var(--muted); font-size: 0.82rem; font-weight: 600; }
+th {
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
 
 .error-cell { max-width: 280px; white-space: pre-wrap; }
+
+.url-cell,
+.detail-cell {
+  max-width: 28rem;
+  overflow-wrap: anywhere;
+}
 
 .badge {
   display: inline-block;

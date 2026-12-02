@@ -14,7 +14,8 @@
         <th>名称</th>
         <th>类型</th>
         <th>标签</th>
-        <th>配置摘要</th>
+        <th>URL</th>
+        <th>描述</th>
         <th></th>
       </tr>
     </thead>
@@ -24,7 +25,8 @@
         <td>{{ item.name }}</td>
         <td>{{ item.source_type }}</td>
         <td>{{ item.tags or "—" }}</td>
-        <td>{{ item.summary or "—" }}</td>
+        <td class="url-cell">{{ item.url or "—" }}</td>
+        <td class="detail-cell">{{ item.description or "—" }}</td>
         <td>
           <form method="post" action="/datasources/{{ item.id }}/delete" onsubmit="return confirm('删除 {{ item.name }}？');">
             <button type="submit" class="danger">删除</button>

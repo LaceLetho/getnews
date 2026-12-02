@@ -30,7 +30,11 @@ from .railway_logs import (
     build_railway_log_client_from_env,
 )
 from .storage import LazyConsoleStorage
-from .summary import format_config_summary, summarize_datasource_config
+from .summary import (
+    datasource_public_url,
+    format_datasource_description,
+    summarize_datasource_config,
+)
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 TEMPLATE_DIR = PACKAGE_DIR / "templates"
@@ -222,6 +226,18 @@ def _render(
     return templates.TemplateResponse(request, name, payload, status_code=status_code)
 
 
+def _datasource_row(item: Any) -> Dict[str, Any]:
+    summary = summarize_datasource_config(item)
+    return {
+        "id": item.id,
+        "name": item.name,
+        "source_type": item.source_type,
+        "tags": ", ".join(item.tags),
+        "url": datasource_public_url(summary),
+        "description": format_datasource_description(summary),
+    }
+
+
 def _render_datasources(
     templates: Jinja2Templates,
     request: Request,
@@ -233,16 +249,7 @@ def _render_datasources(
     datasources = []
     list_error = None
     try:
-        datasources = [
-            {
-                "id": item.id,
-                "name": item.name,
-                "source_type": item.source_type,
-                "tags": ", ".join(item.tags),
-                "summary": format_config_summary(summarize_datasource_config(item)),
-            }
-            for item in storage.list_datasources()
-        ]
+        datasources = [_datasource_row(item) for item in storage.list_datasources()]
     except Exception:
         list_error = "读取数据源失败，请稍后重试"
 

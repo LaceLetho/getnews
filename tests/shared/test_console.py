@@ -267,7 +267,11 @@ def test_datasource_pages_create_reject_duplicate_and_block_delete(tmp_path: Pat
     created = client.post("/datasources", data=payload, follow_redirects=True)
     assert created.status_code == 200
     assert "CoinDesk" in created.text
+    assert "<th>URL</th>" in created.text
+    assert "<th>描述</th>" in created.text
+    assert "配置摘要" not in created.text
     assert "https://www.coindesk.com/arc/outboundfeeds/rss" in created.text
+    assert "description: news" in created.text
 
     duplicate = client.post("/datasources", data=payload)
     assert duplicate.status_code == 409

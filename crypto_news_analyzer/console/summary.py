@@ -41,12 +41,27 @@ def summarize_datasource_config(datasource: DataSource) -> Dict[str, Any]:
     return {}
 
 
+_URL_FIELDS = ("url", "endpoint")
+
+
+def datasource_public_url(summary: Dict[str, Any]) -> str:
+    for key in _URL_FIELDS:
+        value = summary.get(key)
+        if value not in (None, "", {}, []):
+            return str(value)
+    return ""
+
+
+def format_datasource_description(summary: Dict[str, Any]) -> str:
+    details = {key: value for key, value in summary.items() if key not in _URL_FIELDS}
+    return format_config_summary(details)
+
+
 def format_config_summary(summary: Dict[str, Any]) -> str:
     parts = []
     for key, value in summary.items():
-        if value in (None, "", {}, []):
-            continue
-        parts.append(f"{key}: {value}")
+        if value not in (None, "", {}, []):
+            parts.append(f"{key}: {value}")
     return "；".join(parts)
 
 
