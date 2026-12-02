@@ -10,6 +10,21 @@ BEGIN
           AND table_name = 'datasources'
           AND column_name = 'purpose'
     ) THEN
+        IF EXISTS (
+            SELECT 1
+            FROM information_schema.tables
+            WHERE table_schema = 'public'
+              AND table_name = 'intelligence_topic_datasources'
+        ) THEN
+            DELETE FROM intelligence_topic_datasources
+            WHERE datasource_id IN (
+                SELECT id
+                FROM datasources
+                WHERE purpose = 'intelligence'
+                   OR source_type IN ('telegram_group', 'v2ex')
+            );
+        END IF;
+
         DELETE FROM datasource_tags
         WHERE datasource_id IN (
             SELECT id

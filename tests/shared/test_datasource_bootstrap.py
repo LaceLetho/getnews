@@ -420,6 +420,79 @@ def test_datasource_schema_drops_legacy_purpose_column_and_intelligence_rows(tmp
         manager.close()
 
 
+def test_datasource_schema_drops_intelligence_rows_restricted_by_topic_links(tmp_path: Path):
+    db_path = tmp_path / "legacy_purpose_restricted.db"
+    connection = sqlite3.connect(db_path)
+    try:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("""
+            CREATE TABLE datasources (
+                id TEXT PRIMARY KEY,
+                purpose TEXT NOT NULL,
+                source_type TEXT NOT NULL,
+                name TEXT NOT NULL,
+                config_payload TEXT NOT NULL DEFAULT '{}',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+            """)
+        connection.execute("""
+            CREATE TABLE datasource_tags (
+                datasource_id TEXT NOT NULL,
+                tag TEXT NOT NULL,
+                PRIMARY KEY (datasource_id, tag),
+                FOREIGN KEY (datasource_id) REFERENCES datasources (id) ON DELETE CASCADE
+            )
+            """)
+        connection.execute("""
+            CREATE TABLE intelligence_topic_datasources (
+                topic_id TEXT NOT NULL,
+                datasource_id TEXT NOT NULL,
+                PRIMARY KEY (topic_id, datasource_id),
+                FOREIGN KEY (datasource_id) REFERENCES datasources (id) ON DELETE RESTRICT
+            )
+            """)
+        connection.execute(
+            "INSERT INTO datasources (id, purpose, source_type, name, config_payload) VALUES (?, ?, ?, ?, ?)",
+            ("news-1", "news", "rss", "CoinDesk", "{}"),
+        )
+        connection.execute(
+            "INSERT INTO datasources (id, purpose, source_type, name, config_payload) VALUES (?, ?, ?, ?, ?)",
+            ("intel-1", "intelligence", "v2ex", "v2ex openai", "{}"),
+        )
+        connection.execute(
+            "INSERT INTO intelligence_topic_datasources (topic_id, datasource_id) VALUES (?, ?)",
+            ("topic-1", "intel-1"),
+        )
+        connection.execute(
+            "INSERT INTO intelligence_topic_datasources (topic_id, datasource_id) VALUES (?, ?)",
+            ("topic-2", "news-1"),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    manager = DataManager(StorageConfig(database_path=str(db_path)))
+    try:
+        connection = sqlite3.connect(db_path)
+        try:
+            names = [
+                row[0] for row in connection.execute("SELECT name FROM datasources ORDER BY name")
+            ]
+            remaining_links = [
+                row[0]
+                for row in connection.execute(
+                    "SELECT datasource_id FROM intelligence_topic_datasources ORDER BY datasource_id"
+                )
+            ]
+        finally:
+            connection.close()
+
+        assert names == ["CoinDesk"]
+        assert remaining_links == ["news-1"]
+    finally:
+        manager.close()
+
+
 def test_datasource_schema_sqlite_delete_cascades_only_to_tags(tmp_path: Path):
     db_path = tmp_path / "datasource_cascade.db"
     manager = DataManager(StorageConfig(database_path=str(db_path)))

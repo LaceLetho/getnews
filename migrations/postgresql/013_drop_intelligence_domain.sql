@@ -1,5 +1,8 @@
 -- Drop the intelligence research domain.
 -- News crawling, datasource management, and news analysis tables are retained.
+-- The topic/datasource join uses ON DELETE RESTRICT, so it has to go first.
+
+DROP TABLE IF EXISTS intelligence_topic_datasources CASCADE;
 
 DELETE FROM datasource_tags
 WHERE datasource_id IN (
@@ -13,7 +16,6 @@ DELETE FROM datasources
 WHERE purpose = 'intelligence'
    OR source_type IN ('telegram_group', 'v2ex');
 
-DROP TABLE IF EXISTS intelligence_topic_datasources CASCADE;
 DROP TABLE IF EXISTS intelligence_topic_processed_raw_items CASCADE;
 DROP TABLE IF EXISTS intelligence_topic_research_checkpoints CASCADE;
 DROP TABLE IF EXISTS intelligence_topic_research_runs CASCADE;

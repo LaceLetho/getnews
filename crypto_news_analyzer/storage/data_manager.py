@@ -422,6 +422,17 @@ class DataManager:
     def _ensure_datasources_without_purpose(self, cursor: Any) -> None:
         """Drop the legacy purpose column and intelligence-only datasource rows."""
         if self._datasources_have_purpose_column(cursor):
+            # intelligence_topic_datasources references datasources with ON DELETE RESTRICT.
+            # Those links have to go before the intelligence datasource rows can be removed.
+            if self._table_exists(cursor, "intelligence_topic_datasources"):
+                cursor.execute("""
+                    DELETE FROM intelligence_topic_datasources
+                    WHERE datasource_id IN (
+                        SELECT id FROM datasources
+                        WHERE purpose = 'intelligence'
+                           OR source_type IN ('telegram_group', 'v2ex')
+                    )
+                """)
             cursor.execute("""
                 DELETE FROM datasource_tags
                 WHERE datasource_id IN (
@@ -456,6 +467,25 @@ class DataManager:
 
         cursor.execute("PRAGMA table_info(datasources)")
         return any(row[1] == "purpose" for row in cursor.fetchall())
+
+    def _table_exists(self, cursor: Any, table_name: str) -> bool:
+        if self.backend == "postgres":
+            cursor.execute(
+                """
+                SELECT 1
+                FROM information_schema.tables
+                WHERE table_schema = 'public'
+                  AND table_name = %s
+                """,
+                (table_name,),
+            )
+            return cursor.fetchone() is not None
+
+        cursor.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (table_name,),
+        )
+        return cursor.fetchone() is not None
 
     def _ensure_crawl_status_rest_results(self, cursor: Any) -> None:
         """Add rest_results to crawl_status databases created before REST tracking."""
