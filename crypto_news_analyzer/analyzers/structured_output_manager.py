@@ -1176,7 +1176,7 @@ class StructuredOutputManager:
     "results": [
         {
             "time": "RFC 2822 格式时间",
-            "category": "根据上文[Category Definitions]分类，如：Whale、MacroLiquidity、Truth、MonetarySystem",
+            "category": "根据上文[Category Definitions]分类，如：Whale、TraderView、MacroLiquidity、Truth、MonetarySystem",
             "weight_score": 0-100 (整数),
             "title": "标题",
             "body": "正文",
@@ -1193,7 +1193,7 @@ class StructuredOutputManager:
 你必须返回一个JSON对象，格式如下：
 {
     "time": "RFC 2822 格式时间",
-    "category": "根据上文[Category Definitions]分类，如：Whale、MacroLiquidity、Truth、MonetarySystem",
+    "category": "根据上文[Category Definitions]分类，如：Whale、TraderView、MacroLiquidity、Truth、MonetarySystem",
     "weight_score": 0-100 (整数),
     "title": "标题",
     "body": "正文",

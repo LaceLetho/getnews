@@ -863,6 +863,7 @@ class LLMAnalyzer:
 
         categories = [
             "Whale",
+            "TraderView",
             "MacroLiquidity",
             "Regulation",
             "NewProject",
