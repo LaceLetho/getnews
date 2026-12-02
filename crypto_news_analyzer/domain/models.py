@@ -51,11 +51,6 @@ class DataSourceType(str, Enum):
     REST_API = "rest_api"
 
 
-class DataSourcePurpose(str, Enum):
-    NEWS = "news"
-
-
-
 ACTIVE_INGESTION_JOB_STATUSES = frozenset({"pending", "running"})
 
 _FORBIDDEN_SECRET_KEYS = {
@@ -96,7 +91,9 @@ def _validate_json_list(value: Optional[List[str]], field_name: str) -> List[str
     return [str(item).strip() for item in value if str(item).strip()]
 
 
-def _validate_public_object_list(value: Optional[List[Any]], field_name: str) -> List[Dict[str, Any]]:
+def _validate_public_object_list(
+    value: Optional[List[Any]], field_name: str
+) -> List[Dict[str, Any]]:
     if value is None:
         return []
     if not isinstance(value, list):
@@ -138,11 +135,10 @@ class DataSourceInUseError(ValueError):
 
 
 class DataSourceAlreadyExistsError(ValueError):
-    def __init__(self, source_type: str, source_name: str, purpose: str):
-        self.purpose = purpose
+    def __init__(self, source_type: str, source_name: str):
         self.source_type = source_type
         self.source_name = source_name
-        super().__init__(f"Datasource '{purpose}:{source_type}:{source_name}' already exists")
+        super().__init__(f"Datasource '{source_type}:{source_name}' already exists")
 
 
 from ..datasource_payloads import normalize_datasource_tags
@@ -151,7 +147,6 @@ from ..datasource_payloads import normalize_datasource_tags
 @dataclass
 class DataSource:
     id: str
-    purpose: str
     source_type: str
     name: str
     tags: List[str] = field(default_factory=list)
@@ -163,10 +158,6 @@ class DataSource:
         if not self.id:
             raise ValueError("id is required")
 
-        normalized_purpose = str(self.purpose).strip().lower()
-        if normalized_purpose not in {item.value for item in DataSourcePurpose}:
-            raise ValueError("purpose must be news")
-
         normalized_source_type = str(self.source_type).strip().lower()
         if normalized_source_type not in {item.value for item in DataSourceType}:
             raise ValueError("source_type must be one of: rss, x, rest_api")
@@ -175,7 +166,6 @@ class DataSource:
         if not normalized_name:
             raise ValueError("name is required")
 
-        self.purpose = normalized_purpose
         self.source_type = normalized_source_type
         self.name = normalized_name
         self.tags = normalize_datasource_tags(self.tags)
@@ -184,22 +174,20 @@ class DataSource:
         )
 
     @property
-    def unique_key(self) -> tuple[str, str, str]:
-        return (self.purpose, self.source_type, self.name)
+    def unique_key(self) -> tuple[str, str]:
+        return (self.source_type, self.name)
 
     @classmethod
     def create(
         cls,
         name: str,
         source_type: str,
-        purpose: str,
         tags: Optional[List[str]] = None,
         config_payload: Optional[Dict[str, Any]] = None,
     ) -> "DataSource":
         now = datetime.utcnow()
         return cls(
             id=str(uuid.uuid4()),
-            purpose=purpose,
             source_type=source_type,
             name=name,
             tags=tags or [],
@@ -211,7 +199,6 @@ class DataSource:
     def to_dict(self) -> Dict[str, Any]:
         return {
             "id": self.id,
-            "purpose": self.purpose,
             "source_type": self.source_type,
             "name": self.name,
             "tags": list(self.tags),
@@ -224,7 +211,6 @@ class DataSource:
     def from_dict(cls, data: Dict[str, Any]) -> "DataSource":
         return cls(
             id=data["id"],
-            purpose=data["purpose"],
             source_type=data["source_type"],
             name=data["name"],
             tags=data.get("tags", []),
@@ -236,8 +222,6 @@ class DataSource:
                 datetime.fromisoformat(data["updated_at"]) if data.get("updated_at") else None
             ),
         )
-
-
 
 
 @dataclass
@@ -621,4 +605,3 @@ class AnalysisResultPayload:
             errors=data.get("errors", []),
             categories_found=data.get("categories_found", {}),
         )
-

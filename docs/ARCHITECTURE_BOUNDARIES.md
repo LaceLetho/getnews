@@ -8,7 +8,7 @@ The package crawls crypto news, manages datasources, and produces analysis repor
 RSS/X/REST → ContentItem → LLMAnalyzer → ReportGenerator (Markdown)
 ```
 
-- **Source types:** `rss`, `x`, `rest_api` (`DataSourcePurpose.NEWS`)
+- **Source types:** `rss`, `x`, `rest_api`
 - **Primary data models:** `ContentItem`, `AnalysisResult`
 - **Primary modules:** `crawlers/`, `analyzers/`, `reporters/`, `semantic_search/`
 - **API surfaces:** `POST /analyze`, `POST /semantic-search`, `GET/POST/DELETE /datasources`

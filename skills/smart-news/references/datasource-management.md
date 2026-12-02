@@ -11,7 +11,6 @@ Creates a new datasource. Returns `201 Created` on success, `409 Conflict` if a 
 **Request body structure:**
 ```json
 {
-  "purpose": "news",
   "source_type": "rss|x|rest_api",
   "tags": ["tag1", "tag2"],
   "config_payload": {
@@ -21,17 +20,16 @@ Creates a new datasource. Returns `201 Created` on success, `409 Conflict` if a 
 }
 ```
 
-The `purpose` field is `news`. Supported source types are `rss`, `x`, and `rest_api`. The `name` field in the top-level request must match `config_payload.name` when both are provided.
+Supported source types are `rss`, `x`, and `rest_api`. The `name` field in the top-level request must match `config_payload.name` when both are provided.
 
 ### GET /datasources
 
-Lists all datasources sorted by purpose, source type, then name. Supports optional filtering by `purpose` and `source_type` query parameters. Returns `200 OK` with a list of datasource summaries.
+Lists all datasources sorted by source type, then name. Supports optional filtering by the `source_type` query parameter. Returns `200 OK` with a list of datasource summaries.
 
 **Query Parameters:**
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `purpose` | string | No | Filter by `news` |
 | `source_type` | string | No | Filter by datasource type (`rss`, `x`, etc.) |
 
 **Response structure:**
@@ -42,7 +40,6 @@ Lists all datasources sorted by purpose, source type, then name. Supports option
     {
       "id": "uuid",
       "name": "My Source",
-      "purpose": "news",
       "source_type": "rss",
       "tags": ["tag1"],
       "config_summary": {
@@ -163,7 +160,6 @@ Example redacted response for a rest_api datasource:
 {
   "id": "uuid",
   "name": "News API",
-  "purpose": "news",
   "source_type": "rest_api",
   "tags": [],
   "config_summary": {

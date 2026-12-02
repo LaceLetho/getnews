@@ -16,12 +16,6 @@ def _get_supported_datasource_types() -> set[str]:
     return {item.value for item in DataSourceType}
 
 
-def _get_supported_datasource_purposes() -> set[str]:
-    from .domain.models import DataSourcePurpose
-
-    return {item.value for item in DataSourcePurpose}
-
-
 REQUIRED_REST_API_MAPPING_FIELDS = ("title_field", "content_field", "url_field", "time_field")
 MAX_DATASOURCE_TAGS = 16
 MAX_DATASOURCE_TAG_LENGTH = 32
@@ -83,7 +77,6 @@ def validate_datasource_tags(tags: List[str] | None) -> List[str]:
 
 @dataclass(frozen=True)
 class ValidatedDataSourcePayload:
-    purpose: str
     source_type: str
     name: str
     tags: List[str]
@@ -95,7 +88,6 @@ class ValidatedDataSourcePayload:
         return DataSource.create(
             name=self.name,
             source_type=self.source_type,
-            purpose=self.purpose,
             tags=self.tags,
             config_payload=self.config_payload,
         )
@@ -108,17 +100,10 @@ def validate_datasource_create_payload(payload: Mapping[str, Any]) -> ValidatedD
     if not isinstance(payload, Mapping):
         raise DataSourcePayloadValidationError("Datasource payload must be an object")
 
-    raw_purpose = payload.get("purpose")
-    purpose = str(raw_purpose or "").strip().lower()
-    if purpose not in _get_supported_datasource_purposes():
-        raise DataSourcePayloadValidationError("purpose must be news")
-
     raw_source_type = payload.get("source_type")
     source_type = str(raw_source_type or "").strip().lower()
     if source_type not in _get_supported_datasource_types():
-        raise DataSourcePayloadValidationError(
-            "source_type must be one of: rss, x, rest_api"
-        )
+        raise DataSourcePayloadValidationError("source_type must be one of: rss, x, rest_api")
 
     raw_tags = payload.get("tags", [])
     if raw_tags is None:
@@ -138,7 +123,6 @@ def validate_datasource_create_payload(payload: Mapping[str, Any]) -> ValidatedD
         )
 
     return ValidatedDataSourcePayload(
-        purpose=purpose,
         source_type=source_type,
         name=config_payload["name"],
         tags=validate_datasource_tags(raw_tags),
@@ -222,7 +206,7 @@ def parse_telegram_datasource_command_json(command_text: str, command_name: str)
     try:
         parsed_payload = json.loads(json_payload)
     except json.JSONDecodeError as exc:
-        example = f'{prefix} {{"purpose":"news","source_type":"rss",' '"config_payload":{...}}'
+        example = f'{prefix} {{"source_type":"rss","config_payload":{{...}}}}'
         raise TelegramDataSourceInputError(
             f"❌ 参数错误\n\n请输入有效的 JSON 对象，例如：{example}"
         ) from exc
@@ -259,7 +243,6 @@ def validate_telegram_datasource_create_payload(
     _reject_telegram_inline_secrets(config_payload.get("headers", {}), container_name="headers")
     _reject_telegram_inline_secrets(config_payload.get("params", {}), container_name="params")
     return validated_payload
-
 
 
 def _validate_rss_payload(payload: Mapping[str, Any]) -> Dict[str, Any]:
@@ -406,7 +389,6 @@ def _contains_inline_secret_token(normalized_key: str) -> bool:
         for token in TELEGRAM_INLINE_SECRET_KEY_TOKENS
         for variant in normalized_variants
     )
-
 
 
 def _looks_like_env_var_name(value: str) -> bool:

@@ -191,7 +191,6 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
         # NEWS domain commands
         self._register_news_commands(application)
 
-
         # SHARED infrastructure commands
         application.add_handler(CommandHandler("start", self._handle_start_command))
         return application
@@ -741,9 +740,7 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
             # News domain
             commands.append(BotCommand("news_analyze", "分析消息，可指定小时数如/news_analyze 24"))
             commands.append(
-                BotCommand(
-                    "semantic_search", "语义搜索，如/semantic_search 24 BTC adoption"
-                )
+                BotCommand("semantic_search", "语义搜索，如/semantic_search 24 BTC adoption")
             )
             commands.append(BotCommand("news_market", "获取当前市场现状快照"))
             commands.append(BotCommand("status", "查询系统运行状态"))
@@ -1489,7 +1486,6 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
                 service = getter()
         return service
 
-
     def _execute_semantic_search_and_notify(
         self,
         user_id: str,
@@ -1862,7 +1858,6 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
             help_text.append(
                 "/semantic_search <hours> <topic> - 按时间窗口执行语义搜索\n"
                 "hours 为必填参数，例如 /semantic_search 24 BTC adoption。\n"
-
             )
 
         if "news_market" in user_permissions:
@@ -1883,25 +1878,24 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
             help_text.append(
                 "/datasource_add {json} - 添加数据源\n"
                 "格式: /datasource_add "
-                '{"purpose":"news","source_type":"...",'
-                '"tags":["..."],"config_payload":{...}}\n'
+                '{"source_type":"...","tags":["..."],"config_payload":{...}}\n'
                 "\n"
                 "示例 (RSS):\n"
                 "/datasource_add "
-                '{"purpose":"news","source_type":"rss","tags":["markets","btc"],'
+                '{"source_type":"rss","tags":["markets","btc"],'
                 '"config_payload":{"name":"CoinDesk",'
                 '"url":"https://www.coindesk.com/arc/outboundfeeds/rss/",'
                 '"description":"Industry news"}}\n'
                 "\n"
                 "示例 (X):\n"
                 "/datasource_add "
-                '{"purpose":"news","source_type":"x","tags":["whales"],'
+                '{"source_type":"x","tags":["whales"],'
                 '"config_payload":{"name":"Whale Watch",'
                 '"url":"https://x.com/i/lists/1234567890","type":"list"}}\n'
                 "\n"
                 "示例 (REST API，注意：不可内联认证信息):\n"
                 "/datasource_add "
-                '{"purpose":"news","source_type":"rest_api","tags":["news"],'
+                '{"source_type":"rest_api","tags":["news"],'
                 '"config_payload":{"name":"News API",'
                 '"endpoint":"https://api.example.com/news","method":"GET",'
                 '"headers":{},"params":{},'
@@ -1914,7 +1908,6 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
                 "格式: /datasource_delete ds-xxx\n"
                 "注意: 如果数据源有活跃的入库任务，将无法删除。\n"
             )
-
 
         # Shared
         help_text.append("\n⚙️ 通用\n")

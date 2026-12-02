@@ -286,7 +286,7 @@ def test_datasource_schema_sqlite_bootstrap_creates_expected_tables_indexes_and_
 
             datasource_columns = _fetch_sqlite_columns(connection, "datasources")
             assert datasource_columns["id"]["pk"] == 1
-            assert datasource_columns["purpose"]["type"] == "TEXT"
+            assert "purpose" not in datasource_columns
             assert datasource_columns["source_type"]["type"] == "TEXT"
             assert datasource_columns["name"]["type"] == "TEXT"
             assert datasource_columns["config_payload"]["type"] == "TEXT"
@@ -294,7 +294,7 @@ def test_datasource_schema_sqlite_bootstrap_creates_expected_tables_indexes_and_
             assert datasource_columns["created_at"]["type"] == "DATETIME"
 
             datasource_indexes = _fetch_sqlite_indexes(connection, "datasources")
-            assert datasource_indexes["idx_datasources_purpose_source_name"]["unique"] == 1
+            assert datasource_indexes["idx_datasources_source_name"]["unique"] == 1
             assert "idx_datasources_created_at" in datasource_indexes
 
             tag_columns = _fetch_sqlite_columns(connection, "datasource_tags")
@@ -324,8 +324,8 @@ def test_datasource_schema_sqlite_bootstrap_creates_expected_tables_indexes_and_
         with manager._get_connection() as managed_connection:
             cursor = managed_connection.cursor()
             cursor.execute(
-                "INSERT INTO datasources (id, purpose, source_type, name, config_payload) VALUES (?, ?, ?, ?, ?)",
-                ("ds-1", "news", "rss", "CoinDesk", '{"url":"https://example.com/rss"}'),
+                "INSERT INTO datasources (id, source_type, name, config_payload) VALUES (?, ?, ?, ?)",
+                ("ds-1", "rss", "CoinDesk", '{"url":"https://example.com/rss"}'),
             )
             cursor.execute(
                 "INSERT INTO datasource_tags (datasource_id, tag) VALUES (?, ?)",
@@ -335,15 +335,13 @@ def test_datasource_schema_sqlite_bootstrap_creates_expected_tables_indexes_and_
 
             try:
                 cursor.execute(
-                    "INSERT INTO datasources (id, purpose, source_type, name, config_payload) VALUES (?, ?, ?, ?, ?)",
-                    ("ds-2", "news", "rss", "CoinDesk", "{}"),
+                    "INSERT INTO datasources (id, source_type, name, config_payload) VALUES (?, ?, ?, ?)",
+                    ("ds-2", "rss", "CoinDesk", "{}"),
                 )
             except sqlite3.IntegrityError:
                 pass
             else:
-                raise AssertionError(
-                    "expected unique constraint on datasources(purpose, source_type, name)"
-                )
+                raise AssertionError("expected unique constraint on datasources(source_type, name)")
 
             try:
                 cursor.execute(
@@ -358,6 +356,70 @@ def test_datasource_schema_sqlite_bootstrap_creates_expected_tables_indexes_and_
         manager.close()
 
 
+def test_datasource_schema_drops_legacy_purpose_column_and_intelligence_rows(tmp_path: Path):
+    db_path = tmp_path / "legacy_purpose.db"
+    connection = sqlite3.connect(db_path)
+    try:
+        connection.execute("""
+            CREATE TABLE datasources (
+                id TEXT PRIMARY KEY,
+                purpose TEXT NOT NULL,
+                source_type TEXT NOT NULL,
+                name TEXT NOT NULL,
+                config_payload TEXT NOT NULL DEFAULT '{}',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+            """)
+        connection.execute("""
+            CREATE UNIQUE INDEX idx_datasources_purpose_source_name
+            ON datasources (purpose, source_type, name)
+            """)
+        connection.execute("""
+            CREATE TABLE datasource_tags (
+                datasource_id TEXT NOT NULL,
+                tag TEXT NOT NULL,
+                PRIMARY KEY (datasource_id, tag),
+                FOREIGN KEY (datasource_id) REFERENCES datasources (id) ON DELETE CASCADE
+            )
+            """)
+        connection.execute(
+            "INSERT INTO datasources (id, purpose, source_type, name, config_payload) VALUES (?, ?, ?, ?, ?)",
+            ("news-1", "news", "rss", "CoinDesk", "{}"),
+        )
+        connection.execute(
+            "INSERT INTO datasources (id, purpose, source_type, name, config_payload) VALUES (?, ?, ?, ?, ?)",
+            ("intel-1", "intelligence", "telegram_group", "AI", "{}"),
+        )
+        connection.execute(
+            "INSERT INTO datasource_tags (datasource_id, tag) VALUES (?, ?)",
+            ("intel-1", "ai"),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    manager = DataManager(StorageConfig(database_path=str(db_path)))
+    try:
+        connection = sqlite3.connect(db_path)
+        try:
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(datasources)")}
+            names = [
+                row[0] for row in connection.execute("SELECT name FROM datasources ORDER BY name")
+            ]
+            tag_count = connection.execute("SELECT COUNT(*) FROM datasource_tags").fetchone()[0]
+            indexes = {row[1] for row in connection.execute("PRAGMA index_list(datasources)")}
+        finally:
+            connection.close()
+
+        assert "purpose" not in columns
+        assert names == ["CoinDesk"]
+        assert tag_count == 0
+        assert "idx_datasources_source_name" in indexes
+        assert "idx_datasources_purpose_source_name" not in indexes
+    finally:
+        manager.close()
+
+
 def test_datasource_schema_sqlite_delete_cascades_only_to_tags(tmp_path: Path):
     db_path = tmp_path / "datasource_cascade.db"
     manager = DataManager(StorageConfig(database_path=str(db_path)))
@@ -366,8 +428,8 @@ def test_datasource_schema_sqlite_delete_cascades_only_to_tags(tmp_path: Path):
         with manager._get_connection() as connection:
             cursor = connection.cursor()
             cursor.execute(
-                "INSERT INTO datasources (id, purpose, source_type, name, config_payload) VALUES (?, ?, ?, ?, ?)",
-                ("ds-1", "news", "rss", "CoinDesk", "{}"),
+                "INSERT INTO datasources (id, source_type, name, config_payload) VALUES (?, ?, ?, ?)",
+                ("ds-1", "rss", "CoinDesk", "{}"),
             )
             cursor.execute(
                 "INSERT INTO datasource_tags (datasource_id, tag) VALUES (?, ?)",
@@ -397,6 +459,7 @@ def test_datasource_schema_postgres_bootstrap_executes_expected_ddl(monkeypatch)
 
     monkeypatch.setattr("crypto_news_analyzer.storage.data_manager.psycopg", fake_psycopg)
     monkeypatch.setattr("crypto_news_analyzer.storage.data_manager.dict_row", object())
+    monkeypatch.setattr("crypto_news_analyzer.storage.postgres_connection.psycopg", fake_psycopg)
 
     manager = DataManager(
         StorageConfig(
@@ -416,17 +479,18 @@ def test_datasource_schema_postgres_bootstrap_executes_expected_ddl(monkeypatch)
     assert datasource_table_queries
     assert "config_payload JSONB NOT NULL DEFAULT '{}'::jsonb" in datasource_table_queries[0]
     assert "created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP" in datasource_table_queries[0]
-    assert "purpose TEXT NOT NULL" in datasource_table_queries[0]
+    assert "purpose" not in datasource_table_queries[0]
 
     assert tag_table_queries
     assert "PRIMARY KEY (datasource_id, tag)" in tag_table_queries[0]
     assert "REFERENCES datasources (id) ON DELETE CASCADE" in tag_table_queries[0]
 
     assert any(
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_datasources_purpose_source_name" in query
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_datasources_source_name" in query
         for query, _ in executed
     )
-    assert any("ON datasources (purpose, source_type, name)" in query for query, _ in executed)
+    assert any("ON datasources (source_type, name)" in query for query, _ in executed)
+    assert not any("purpose" in query for query, _ in executed if "CREATE TABLE" in query)
     assert any(
         "CREATE INDEX IF NOT EXISTS idx_datasources_created_at" in query for query, _ in executed
     )
@@ -444,10 +508,10 @@ def test_datasource_schema_postgres_migration_is_additive_only():
 
     assert "CREATE TABLE IF NOT EXISTS datasources" in migration_sql
     assert "CREATE TABLE IF NOT EXISTS datasource_tags" in migration_sql
-    assert "purpose TEXT NOT NULL" in migration_sql
+    assert "purpose" not in migration_sql
     assert "config_payload JSONB NOT NULL DEFAULT '{}'::jsonb" in migration_sql
     assert "REFERENCES datasources (id) ON DELETE CASCADE" in migration_sql
-    assert "CREATE UNIQUE INDEX IF NOT EXISTS idx_datasources_purpose_source_name" in migration_sql
+    assert "CREATE UNIQUE INDEX IF NOT EXISTS idx_datasources_source_name" in migration_sql
     assert "CREATE INDEX IF NOT EXISTS idx_datasource_tags_tag" in migration_sql
 
     forbidden_tokens = [
@@ -501,14 +565,14 @@ def test_datasource_bootstrap_imports_config_rows_when_storage_is_empty(tmp_path
     try:
         rows = repository.list()
 
-        assert [(row.purpose, row.source_type, row.name) for row in rows] == [
-            ("news", "rest_api", "News API"),
-            ("news", "rss", "CoinDesk"),
-            ("news", "x", "Whale Watch"),
+        assert [(row.source_type, row.name) for row in rows] == [
+            ("rest_api", "News API"),
+            ("rss", "CoinDesk"),
+            ("x", "Whale Watch"),
         ]
-        rss_source = repository.get_by_purpose_type_and_name("news", "rss", "CoinDesk")
-        x_source = repository.get_by_purpose_type_and_name("news", "x", "Whale Watch")
-        rest_api_source = repository.get_by_purpose_type_and_name("news", "rest_api", "News API")
+        rss_source = repository.get_by_type_and_name("rss", "CoinDesk")
+        x_source = repository.get_by_type_and_name("x", "Whale Watch")
+        rest_api_source = repository.get_by_type_and_name("rest_api", "News API")
 
         assert rss_source is not None
         assert x_source is not None
@@ -564,7 +628,6 @@ def test_datasource_bootstrap_skip_non_empty_table_preserves_existing_rows(
         DataSource.create(
             name="Operator Feed",
             source_type="rss",
-            purpose="news",
             config_payload={
                 "name": "Operator Feed",
                 "url": "https://example.com/operator",
@@ -579,9 +642,7 @@ def test_datasource_bootstrap_skip_non_empty_table_preserves_existing_rows(
     reloaded_manager, reloaded_repository = _load_bootstrapped_datasources(database_path)
     try:
         rows = reloaded_repository.list()
-        assert [(row.purpose, row.source_type, row.name) for row in rows] == [
-            ("news", "rss", "Operator Feed")
-        ]
+        assert [(row.source_type, row.name) for row in rows] == [("rss", "Operator Feed")]
         loaded = reloaded_repository.get_by_id(existing.id)
         assert loaded is not None
         assert loaded.config_payload == {

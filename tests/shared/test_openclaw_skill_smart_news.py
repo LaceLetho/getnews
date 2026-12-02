@@ -332,7 +332,7 @@ def test_datasource_management_reference_covers_crud_tag_limits_and_redaction() 
         "422 Unprocessable Entity",
         "GET /datasources",
         "DELETE /datasources/{id}",
-        "sorted by purpose, source type, then name",
+        "sorted by source type, then name",
         "Maximum 16 unique tags per datasource",
         "Each tag must be at most 32 characters after normalization",
         "Tags are converted to lowercase",

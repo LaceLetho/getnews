@@ -94,12 +94,7 @@ class DatasourceCommandsMixin:
                 authorized=True,
             )
 
-            purpose = None
-            context_args = getattr(context, "args", None)
-            if isinstance(context_args, (list, tuple)) and context_args:
-                raw_purpose = str(context_args[0]).strip().lower()
-                purpose = raw_purpose or None
-            responses = self.handle_datasource_list_messages(purpose=purpose)
+            responses = self.handle_datasource_list_messages()
             for response in responses:
                 await update.message.reply_text(response)
             self._log_command_execution(
@@ -186,11 +181,7 @@ class DatasourceCommandsMixin:
             try:
                 saved_datasource = repository.save(validated_payload.to_domain_datasource())
             except DataSourceAlreadyExistsError:
-                datasource_key = (
-                    f"{validated_payload.purpose}:"
-                    f"{validated_payload.source_type}:"
-                    f"{validated_payload.name}"
-                )
+                datasource_key = f"{validated_payload.source_type}:{validated_payload.name}"
                 response = "⚠️ 数据源已存在\n\n" f"数据源 '{datasource_key}' 已存在，不能重复创建。"
                 self._log_expected_command_outcome(
                     command="/datasource_add",
@@ -212,11 +203,7 @@ class DatasourceCommandsMixin:
                 return
             except ValueError as exc:
                 if "uniqueness" in str(exc).lower():
-                    datasource_key = (
-                        f"{validated_payload.purpose}:"
-                        f"{validated_payload.source_type}:"
-                        f"{validated_payload.name}"
-                    )
+                    datasource_key = f"{validated_payload.source_type}:{validated_payload.name}"
                     response = (
                         "⚠️ 数据源已存在\n\n" f"数据源 '{datasource_key}' 已存在，不能重复创建。"
                     )
@@ -244,7 +231,6 @@ class DatasourceCommandsMixin:
             response = (
                 "✅ 数据源创建成功\n\n"
                 f"ID: {saved_datasource.id}\n"
-                f"用途: {saved_datasource.purpose}\n"
                 f"类型: {saved_datasource.source_type}\n"
                 f"名称: {saved_datasource.name}\n"
                 f"标签: {tags_text}"
@@ -453,28 +439,25 @@ class DatasourceCommandsMixin:
             )
             await update.message.reply_text(f"❌ 命令执行失败\n\n{str(e)}")
 
-    def handle_datasource_list_command(self, purpose: Optional[str] = None) -> str:
-        return "\n\n".join(self.handle_datasource_list_messages(purpose=purpose))
+    def handle_datasource_list_command(self) -> str:
+        return "\n\n".join(self.handle_datasource_list_messages())
 
-    def handle_datasource_list_messages(self, purpose: Optional[str] = None) -> List[str]:
+    def handle_datasource_list_messages(self) -> List[str]:
         repository = getattr(self.execution_coordinator, "datasource_repository", None)
         if repository is None:
             raise ValueError("数据源仓储未初始化")
 
-        if purpose is not None and purpose != "news":
-            raise ValueError("purpose must be news")
-
         datasources = sorted(
-            repository.list(purpose=purpose),
-            key=lambda datasource: (datasource.purpose, datasource.source_type, datasource.name),
+            repository.list(),
+            key=lambda datasource: (datasource.source_type, datasource.name),
         )
 
         if not datasources:
-            title = self._datasource_list_title(purpose)
+            title = self._datasource_list_title()
             return [f"{title}\n\n暂无已配置数据源。"]
 
         response_lines = [
-            self._datasource_list_title(purpose),
+            self._datasource_list_title(),
             "",
             f"共 {len(datasources)} 个数据源。",
             "",
@@ -491,7 +474,6 @@ class DatasourceCommandsMixin:
         tags_text = ", ".join(datasource.tags) if datasource.tags else "（无标签）"
         lines = [
             f"{index}. ID: {datasource.id}",
-            f"   用途: {datasource.purpose}",
             f"   类型: {datasource.source_type}",
             f"   名称: {datasource.name}",
             f"   标签: {tags_text}",
@@ -566,8 +548,7 @@ class DatasourceCommandsMixin:
             guidance_lines.append("- rest_api 不支持在 auth、headers、params 中内联提交密钥。")
         else:
             guidance_lines.append(
-                '- 顶层 JSON 结构: {"purpose":"news",'
-                '"source_type":"rss|x|rest_api",'
+                '- 顶层 JSON 结构: {"source_type":"rss|x|rest_api",'
                 '"tags":[...],"config_payload":{...}}'
             )
             guidance_lines.append(
@@ -578,10 +559,7 @@ class DatasourceCommandsMixin:
         return "\n".join(guidance_lines)
 
     @staticmethod
-    @staticmethod
-    def _datasource_list_title(purpose: Optional[str]) -> str:
-        if purpose == "news":
-            return "📚 新闻数据源列表"
+    def _datasource_list_title() -> str:
         return "📚 数据源列表"
 
     async def _handle_unimplemented_datasource_command(
