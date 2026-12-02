@@ -154,6 +154,12 @@ LEGACY_MODEL_MIGRATIONS = {
     )
 }
 
+# deepseek-flash 的上下文窗口是 1M。声明 deepseek_web_search 时，服务端对单条
+# user 消息另有 32768 token 上限，超限返回 "user input too long"。
+MODEL_MAX_USER_INPUT_TOKENS: Dict[str, int] = {
+    "deepseek-flash": 32768,
+}
+
 PROVIDERS: Dict[str, ProviderRecord] = {
     "kimi": ProviderRecord(
         name="kimi",
