@@ -62,6 +62,7 @@ class LLMConfig:
     cache_ttl_minutes: int = 240
     cached_messages_hours: int = 24
     enable_debug_logging: bool = False
+    market_summary_enabled: bool = True
 
     def __post_init__(self):
         if not isinstance(self.model, ModelConfig):
@@ -106,6 +107,9 @@ class LLMConfig:
             or not self.analysis_prompt_path.strip()
         ):
             raise ValueError("analysis_prompt_path不能为空")
+
+        if not isinstance(self.market_summary_enabled, bool):
+            raise ValueError("market_summary_enabled必须是布尔值")
 
 
 @dataclass(frozen=True)
@@ -303,6 +307,10 @@ def validate_llm_config_payload(payload: Any) -> LLMConfig:
             "web_search and x_search."
         )
 
+    market_summary_enabled = payload.get("market_summary_enabled", True)
+    if not isinstance(market_summary_enabled, bool):
+        raise LLMRegistryError("llm_config.market_summary_enabled must be a boolean.")
+
     return LLMConfig(
         model=validate_model_config(payload.get("model"), "model"),
         fallback_models=[
@@ -322,6 +330,7 @@ def validate_llm_config_payload(payload: Any) -> LLMConfig:
         cache_ttl_minutes=payload.get("cache_ttl_minutes", 240),
         cached_messages_hours=payload.get("cached_messages_hours", 24),
         enable_debug_logging=payload.get("enable_debug_logging", False),
+        market_summary_enabled=market_summary_enabled,
     )
 
 

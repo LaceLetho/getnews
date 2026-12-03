@@ -255,6 +255,28 @@ class TestLLMAnalyzer:
         assert "以太坊成功完成最新升级" in user_prompt
         assert "SEC批准比特币ETF" in user_prompt
 
+    def test_disabled_market_summary_skips_fetch_and_context(
+        self, mock_content_items, mock_market_snapshot
+    ):
+        """关闭 market_summary 时不获取快照，也不拼接 Current Market Context。"""
+        analyzer = LLMAnalyzer(mock_mode=True, market_summary_enabled=False)
+        analyzer.get_market_snapshot = Mock(
+            side_effect=AssertionError("should not fetch market snapshot")
+        )
+
+        results = analyzer.analyze_content_batch(mock_content_items)
+
+        analyzer.get_market_snapshot.assert_not_called()
+        assert isinstance(results, list)
+
+        user_prompt = analyzer._build_user_prompt_with_context(
+            mock_content_items, mock_market_snapshot
+        )
+        assert "# Current Market Context" not in user_prompt
+        assert mock_market_snapshot.content not in user_prompt
+        assert "# Outdated News" in user_prompt
+        assert "比特币突破50000美元" in user_prompt
+
     def test_analyze_content_batch_mock_mode(self, mock_content_items):
         """测试批量分析（模拟模式）"""
         analyzer = LLMAnalyzer(mock_mode=True)

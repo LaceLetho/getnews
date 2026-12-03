@@ -126,6 +126,7 @@ class SemanticSearchService:
             cache_ttl_minutes=llm_config_payload.get("cache_ttl_minutes", 240),
             cached_messages_hours=llm_config_payload.get("cached_messages_hours", 24),
             enable_debug_logging=llm_config_payload.get("enable_debug_logging", False),
+            market_summary_enabled=llm_config_payload.get("market_summary_enabled", True),
         )
         return cls(
             content_repository=content_repository,

@@ -359,6 +359,7 @@ class MainController:
                 batch_size=llm_config.batch_size,
                 cache_ttl_minutes=llm_config.cache_ttl_minutes,
                 cached_messages_hours=llm_config.cached_messages_hours,
+                market_summary_enabled=llm_config.market_summary_enabled,
                 mock_mode=False,
                 storage_config=self.storage_config,  # 传入storage_config以创建缓存管理器
                 config=config_data,  # 传入完整配置

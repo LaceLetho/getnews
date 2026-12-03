@@ -98,6 +98,7 @@ class LLMAnalyzer:
         batch_size: int = 10,
         cache_ttl_minutes: int = 30,
         cached_messages_hours: int = 24,
+        market_summary_enabled: bool = True,
         mock_mode: bool = False,
         cache_manager: Optional[SentMessageCacheManager] = None,
         storage_config: Optional[StorageConfig] = None,
@@ -118,6 +119,7 @@ class LLMAnalyzer:
             batch_size: 批量分析的批次大小
             cache_ttl_minutes: 缓存有效期（分钟）
             cached_messages_hours: 缓存消息的时间范围（小时）
+            market_summary_enabled: 是否在新闻分析前获取市场快照并写入提示词
             mock_mode: 是否使用模拟模式（用于测试）
             cache_manager: 已发送消息缓存管理器（可选）
             storage_config: 存储配置（用于创建缓存管理器，可选）
@@ -153,6 +155,7 @@ class LLMAnalyzer:
         self.temperature = temperature
         self.cache_ttl_minutes = cache_ttl_minutes
         self.cached_messages_hours = cached_messages_hours
+        self.market_summary_enabled = market_summary_enabled
         self.mock_mode = mock_mode
         self.config = config or {}
         self.logger = logging.getLogger(__name__)
@@ -298,8 +301,12 @@ class LLMAnalyzer:
             return []
 
         try:
-            market_snapshot = self.get_market_snapshot(use_cached=use_cached_snapshot)
-            self.logger.info(f"市场快照来源: {market_snapshot.source}")
+            market_snapshot: Optional[MarketSnapshot] = None
+            if self.market_summary_enabled:
+                market_snapshot = self.get_market_snapshot(use_cached=use_cached_snapshot)
+                self.logger.info(f"市场快照来源: {market_snapshot.source}")
+            else:
+                self.logger.info("market_summary 已关闭，跳过市场快照获取")
 
             system_prompt = self._build_static_system_prompt()
             self.logger.info(f"静态系统提示词长度: {len(system_prompt)} 字符")
@@ -362,7 +369,9 @@ class LLMAnalyzer:
         analysis_template = self._load_analysis_prompt_template()
 
         # 将市场快照内容插入到分析提示词中
-        if "${Grok_Summary_Here}" in analysis_template:
+        if not self.market_summary_enabled:
+            system_prompt = analysis_template
+        elif "${Grok_Summary_Here}" in analysis_template:
             system_prompt = analysis_template.replace(
                 "${Grok_Summary_Here}", market_snapshot.content
             )
@@ -477,7 +486,7 @@ class LLMAnalyzer:
         self,
         items: List[ContentItem],
         system_prompt: str,
-        market_snapshot: MarketSnapshot,
+        market_snapshot: Optional[MarketSnapshot],
         is_scheduled: bool = False,
         historical_titles: Optional[List[str]] = None,
     ) -> List[StructuredAnalysisResult]:
@@ -688,7 +697,7 @@ class LLMAnalyzer:
     def _take_items_within_user_input_budget(
         self,
         items: List[ContentItem],
-        market_snapshot: MarketSnapshot,
+        market_snapshot: Optional[MarketSnapshot],
         is_scheduled: bool,
         historical_titles: Optional[List[str]],
     ) -> List[ContentItem]:
@@ -735,7 +744,7 @@ class LLMAnalyzer:
         self,
         item: ContentItem,
         budget: int,
-        market_snapshot: MarketSnapshot,
+        market_snapshot: Optional[MarketSnapshot],
         is_scheduled: bool,
         historical_titles: Optional[List[str]],
     ) -> ContentItem:
@@ -782,7 +791,7 @@ class LLMAnalyzer:
         self,
         batch: List[ContentItem],
         system_prompt: str,
-        market_snapshot: MarketSnapshot,
+        market_snapshot: Optional[MarketSnapshot],
         is_scheduled: bool,
         historical_titles: Optional[List[str]],
     ) -> List[StructuredAnalysisResult]:
@@ -833,7 +842,7 @@ class LLMAnalyzer:
     def _build_user_prompt_with_context(
         self,
         items: List[ContentItem],
-        market_snapshot: MarketSnapshot,
+        market_snapshot: Optional[MarketSnapshot],
         is_scheduled: bool = False,
         historical_titles: Optional[List[str]] = None,
     ) -> str:
@@ -859,9 +868,10 @@ class LLMAnalyzer:
 
         prompt_parts = []
 
-        prompt_parts.append("# Current Market Context")
-        prompt_parts.append(market_snapshot.content)
-        prompt_parts.append("")
+        if self.market_summary_enabled and market_snapshot is not None:
+            prompt_parts.append("# Current Market Context")
+            prompt_parts.append(market_snapshot.content)
+            prompt_parts.append("")
 
         prompt_parts.append("# Outdated News")
         if is_scheduled:

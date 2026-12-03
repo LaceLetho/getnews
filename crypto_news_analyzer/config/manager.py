@@ -512,6 +512,7 @@ class ConfigManager:
                 "cache_ttl_minutes": 240,
                 "cached_messages_hours": 24,
                 "enable_debug_logging": False,
+                "market_summary_enabled": True,
             },
             "semantic_search": {
                 "query_max_chars": 300,

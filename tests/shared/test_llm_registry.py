@@ -51,6 +51,29 @@ def build_valid_llm_config() -> dict[str, Any]:
     }
 
 
+def test_market_summary_enabled_defaults_to_true():
+    validated = validate_llm_config_payload(build_valid_llm_config())
+
+    assert validated.market_summary_enabled is True
+
+
+def test_market_summary_can_be_disabled():
+    config = build_valid_llm_config()
+    config["market_summary_enabled"] = False
+
+    validated = validate_llm_config_payload(config)
+
+    assert validated.market_summary_enabled is False
+
+
+def test_market_summary_enabled_rejects_non_boolean():
+    config = build_valid_llm_config()
+    config["market_summary_enabled"] = "false"
+
+    with pytest.raises(LLMRegistryError, match="market_summary_enabled"):
+        validate_llm_config_payload(config)
+
+
 def test_valid_config_passes_validation():
     validated = validate_llm_config_payload(build_valid_llm_config())
 
