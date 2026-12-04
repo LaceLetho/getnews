@@ -27,6 +27,7 @@ from ..config.llm_registry import (
     resolve_model_runtime,
 )
 from ..models import ContentItem, StorageConfig
+from ..prompt_documents import load_prompt_text
 from ..utils.conversation_cache import ConversationIdManager
 from .market_snapshot_service import MarketSnapshotService, MarketSnapshot
 from .structured_output_manager import (
@@ -1054,11 +1055,7 @@ class LLMAnalyzer:
     def _load_market_prompt_template(self) -> str:
         """加载市场快照提示词模板"""
         try:
-            if not self.market_prompt_path.exists():
-                raise FileNotFoundError(f"市场快照提示词文件不存在: {self.market_prompt_path}")
-
-            with open(self.market_prompt_path, "r", encoding="utf-8") as f:
-                content = f.read().strip()
+            content = load_prompt_text(self.market_prompt_path).strip()
 
             # 打印加载的提示词长度用于调试
             self.logger.info(f"成功加载市场快照提示词，长度: {len(content)} 字符")
@@ -1076,11 +1073,10 @@ class LLMAnalyzer:
     def _load_analysis_prompt_template(self) -> str:
         """加载分析提示词模板"""
         try:
-            if not self.analysis_prompt_path.exists():
+            content = load_prompt_text(self.analysis_prompt_path).strip()
+            if not content:
                 raise FileNotFoundError(f"分析提示词文件不存在: {self.analysis_prompt_path}")
-
-            with open(self.analysis_prompt_path, "r", encoding="utf-8") as f:
-                return f.read().strip()
+            return content
         except Exception as e:
             self.logger.error(f"加载分析提示词失败: {e}")
             raise

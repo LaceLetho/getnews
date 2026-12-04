@@ -12,6 +12,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field, field_validator, model_validator, ValidationError
 from enum import Enum
 
+from ..prompt_documents import load_prompt_text
 from ..utils.llm_logging import (
     is_llm_debug_logging_enabled,
     llm_sdk_debug_logging,
@@ -531,7 +532,9 @@ class StructuredOutputManager:
         )
 
         message = response.choices[0].message
-        content = getattr(message, "content", None) or getattr(message, "reasoning_content", None) or ""
+        content = (
+            getattr(message, "content", None) or getattr(message, "reasoning_content", None) or ""
+        )
         if not content:
             if batch_mode:
                 return BatchAnalysisResult(results=[])
@@ -1034,20 +1037,17 @@ class StructuredOutputManager:
         """
         # 读取 analysis_prompt.md 中的 Output Format 部分
         try:
-            prompt_path = Path("prompts/analysis_prompt.md")
-            if prompt_path.exists():
-                with open(prompt_path, "r", encoding="utf-8") as f:
-                    content = f.read()
+            content = load_prompt_text(Path("prompts/analysis_prompt.md"))
 
-                # 提取 Output Format 部分
-                import re
+            # 提取 Output Format 部分
+            import re
 
-                match = re.search(r"# Output Format\s+(.*?)(?=\n#|\Z)", content, re.DOTALL)
-                if match:
-                    output_format_section = match.group(1).strip()
+            match = re.search(r"# Output Format\s+(.*?)(?=\n#|\Z)", content, re.DOTALL)
+            if match:
+                output_format_section = match.group(1).strip()
 
-                    if batch_mode:
-                        return f"""
+                if batch_mode:
+                    return f"""
 你必须返回一个JSON对象，格式如下：
 {{
     "results": [
@@ -1061,8 +1061,8 @@ class StructuredOutputManager:
 
 {output_format_section}
 """
-                    else:
-                        return f"""
+                else:
+                    return f"""
 {output_format_section}
 """
         except Exception as e:

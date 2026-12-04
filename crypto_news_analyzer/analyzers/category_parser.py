@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Dict, List
 from dataclasses import dataclass
 
+from ..prompt_documents import load_prompt_text, prompt_override_active
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class CategoryDefinition:
     """分类定义"""
+
     key: str  # 英文key，如 "Whale"
     name: str  # 中文名称，如 "大户动向"
     description: str  # 描述
@@ -79,6 +81,7 @@ class CategoryParser:
         """
         self.prompt_file_path = Path(prompt_file_path)
         self._cached_categories: Dict[str, CategoryDefinition] = {}
+        self._cached_content = ""
         self._cache_valid = False
 
     def parse_categories(self, force_reload: bool = False) -> Dict[str, CategoryDefinition]:
@@ -91,28 +94,25 @@ class CategoryParser:
         Returns:
             分类定义字典，key为英文key，value为CategoryDefinition
         """
-        if self._cache_valid and not force_reload:
+        if self._cache_valid and not force_reload and not prompt_override_active():
             return self._cached_categories
 
         try:
             content = self._load_prompt_file()
+            if self._cache_valid and not force_reload and content == self._cached_content:
+                return self._cached_categories
             categories = self._parse_categories_from_content(content)
 
             # 添加系统默认分类
             categories["Uncategorized"] = CategoryDefinition(
-                key="Uncategorized",
-                name="未分类",
-                description="无法归类的内容",
-                emoji="📄"
+                key="Uncategorized", name="未分类", description="无法归类的内容", emoji="📄"
             )
             categories["Ignored"] = CategoryDefinition(
-                key="Ignored",
-                name="忽略",
-                description="应该被忽略的内容",
-                emoji="🚫"
+                key="Ignored", name="忽略", description="应该被忽略的内容", emoji="🚫"
             )
 
             self._cached_categories = categories
+            self._cached_content = content
             self._cache_valid = True
 
             logger.info(f"成功解析 {len(categories)} 个分类定义")
@@ -173,12 +173,11 @@ class CategoryParser:
         return categories.get(key)
 
     def _load_prompt_file(self) -> str:
-        """加载提示词文件内容"""
-        if not self.prompt_file_path.exists():
-            raise FileNotFoundError(f"提示词文件不存在: {self.prompt_file_path}")
-
-        with open(self.prompt_file_path, 'r', encoding='utf-8') as f:
-            return f.read()
+        """加载提示词文件内容。控制台保存过的版本优先于仓库文件。"""
+        try:
+            return load_prompt_text(self.prompt_file_path)
+        except OSError as exc:
+            raise FileNotFoundError(f"提示词文件不存在: {self.prompt_file_path}") from exc
 
     def _parse_categories_from_content(self, content: str) -> Dict[str, CategoryDefinition]:
         """
@@ -198,7 +197,7 @@ class CategoryParser:
         categories = {}
 
         # 查找 "# Category Definitions" 部分
-        category_section_pattern = r'# Category Definitions[^\n]*\n(.*?)(?=\n#|\Z)'
+        category_section_pattern = r"# Category Definitions[^\n]*\n(.*?)(?=\n#|\Z)"
         section_match = re.search(category_section_pattern, content, re.DOTALL)
 
         if not section_match:
@@ -209,14 +208,14 @@ class CategoryParser:
 
         # 在该部分中查找分类定义行
         # 格式: - **Key:** - 描述 或 - **Key:** 描述
-        line_pattern = r'- \*\*(\w+):\*\*\s*-?\s*(.+?)(?=\n-|\Z)'
+        line_pattern = r"- \*\*(\w+):\*\*\s*-?\s*(.+?)(?=\n-|\Z)"
         matches = re.finditer(line_pattern, section_content, re.DOTALL)
 
         for match in matches:
             key = match.group(1)
             description = match.group(2).strip()
             # 移除多余的换行和空格
-            description = ' '.join(description.split())
+            description = " ".join(description.split())
 
             # 推断中文名称
             chinese_name = self._extract_chinese_name(key, description)
@@ -225,10 +224,7 @@ class CategoryParser:
             emoji = self._get_emoji_for_category(key, chinese_name)
 
             categories[key] = CategoryDefinition(
-                key=key,
-                name=chinese_name,
-                description=description,
-                emoji=emoji
+                key=key, name=chinese_name, description=description, emoji=emoji
             )
 
             logger.debug(f"解析分类: {key} -> {chinese_name} {emoji}")
@@ -258,7 +254,7 @@ class CategoryParser:
             return self.KEY_TO_CHINESE_NAME[key]
 
         # 匹配中文字符序列
-        chinese_pattern = r'[\u4e00-\u9fff]+'
+        chinese_pattern = r"[\u4e00-\u9fff]+"
         matches = re.findall(chinese_pattern, description)
 
         if matches:
@@ -318,7 +314,9 @@ def get_category_parser(prompt_file_path: str = "./prompts/analysis_prompt.md") 
     return _global_parser
 
 
-def parse_categories_from_prompt(prompt_file_path: str = "./prompts/analysis_prompt.md") -> Dict[str, CategoryDefinition]:
+def parse_categories_from_prompt(
+    prompt_file_path: str = "./prompts/analysis_prompt.md",
+) -> Dict[str, CategoryDefinition]:
     """
     从提示词文件解析分类定义（便捷函数）
 
@@ -332,7 +330,9 @@ def parse_categories_from_prompt(prompt_file_path: str = "./prompts/analysis_pro
     return parser.parse_categories()
 
 
-def get_category_emoji_map(prompt_file_path: str = "./prompts/analysis_prompt.md") -> Dict[str, str]:
+def get_category_emoji_map(
+    prompt_file_path: str = "./prompts/analysis_prompt.md",
+) -> Dict[str, str]:
     """
     获取分类emoji映射（便捷函数）
 

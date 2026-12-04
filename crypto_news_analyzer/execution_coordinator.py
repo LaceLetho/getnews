@@ -449,6 +449,9 @@ class MainController:
         storage_config = self.config_manager.get_storage_config()
         self.storage_config = storage_config  # 保存为实例变量供后续使用
         self.data_manager = DataManager(storage_config)
+        from .prompt_documents import bind_prompt_documents
+
+        bind_prompt_documents(self.data_manager)
         self.logger.info("数据管理器初始化完成")
 
         # 初始化缓存管理器

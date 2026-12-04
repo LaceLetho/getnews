@@ -11,7 +11,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from crypto_news_analyzer import main
+from crypto_news_analyzer.analyzers.category_parser import CategoryParser
 from crypto_news_analyzer.console.app import create_console_app
+from crypto_news_analyzer.prompt_documents import (
+    bind_prompt_documents,
+    load_prompt_text,
+    unbind_prompt_documents,
+)
 from crypto_news_analyzer.console.health import classify_source_health
 from crypto_news_analyzer.console.railway_logs import (
     ANALYSIS_SERVICE_NAME,
@@ -443,3 +449,89 @@ def test_railway_client_parses_error_logs_without_echoing_the_token():
         {ANALYSIS_SERVICE_NAME: ANALYSIS_ID},
     )
     assert parsed[0].message == "still an error"
+
+
+def _prompt_client(tmp_path: Path):
+    prompts_dir = tmp_path / "prompts"
+    prompts_dir.mkdir()
+    (prompts_dir / "analysis_prompt.md").write_text("分析原文\n", encoding="utf-8")
+    (prompts_dir / "market_summary_prompt.md").write_text("市场原文\n", encoding="utf-8")
+    data_manager = DataManager(StorageConfig(database_path=str(tmp_path / "console.db")))
+    storage = ConsoleStorage(data_manager, SQLiteDataSourceRepository(data_manager))
+    client = TestClient(
+        create_console_app(
+            password="secret",
+            storage=storage,
+            log_client_factory=_forbid_logs,
+            prompts_dir=prompts_dir,
+        )
+    )
+    return client, storage, data_manager, prompts_dir
+
+
+def test_prompts_page_requires_login_and_lists_saves_and_rejects_bad_text(tmp_path: Path):
+    client, storage, data_manager, prompts_dir = _prompt_client(tmp_path)
+    try:
+        locked = client.get("/prompts", follow_redirects=False)
+        assert locked.status_code == 303
+        assert locked.headers["location"] == "/login"
+
+        _login(client)
+        page = client.get("/prompts")
+        assert page.status_code == 200
+        assert "提示词" in page.text
+        assert "新闻分析" in page.text
+        assert "市场快照" in page.text
+        assert "分析原文" in page.text
+        assert 'href="/prompts"' in client.get("/").text
+
+        empty = client.post("/prompts/analysis_prompt.md", data={"body": "   "})
+        assert empty.status_code == 422
+        assert "提示词不能为空" in empty.text
+        assert (
+            prompts_dir.joinpath("analysis_prompt.md").read_text(encoding="utf-8") == "分析原文\n"
+        )
+
+        missing = client.post("/prompts/missing_prompt.md", data={"body": "不会写入"})
+        assert missing.status_code == 404
+        assert "未知的提示词" in missing.text
+
+        saved = client.post(
+            "/prompts/analysis_prompt.md",
+            data={"body": "分析已改"},
+            follow_redirects=True,
+        )
+        assert saved.status_code == 200
+        assert "提示词已保存" in saved.text
+        assert "分析已改" in saved.text
+        assert prompts_dir.joinpath("analysis_prompt.md").read_text(encoding="utf-8") == "分析已改"
+        assert data_manager.get_prompt_document("analysis_prompt.md") == "分析已改"
+        listed, list_error = storage.list_prompts(prompts_dir)
+        assert list_error is None
+        assert listed[0]["body"] == "分析已改"
+
+        replaced = client.post(
+            "/prompts/analysis_prompt.md",
+            data={"body": "分析第二版"},
+            follow_redirects=True,
+        )
+        assert "分析第二版" in replaced.text
+        assert "分析已改" not in replaced.text
+    finally:
+        data_manager.close()
+
+
+def test_saved_prompt_overrides_the_file_for_analysis(tmp_path: Path):
+    prompt = tmp_path / "analysis_prompt.md"
+    prompt.write_text("file copy", encoding="utf-8")
+    data_manager = DataManager(StorageConfig(database_path=str(tmp_path / "prompts.db")))
+    bind_prompt_documents(data_manager)
+    try:
+        assert load_prompt_text(prompt) == "file copy"
+        data_manager.save_prompt_document("analysis_prompt.md", "saved copy")
+        assert load_prompt_text(prompt) == "saved copy"
+        assert CategoryParser(str(prompt))._load_prompt_file() == "saved copy"
+    finally:
+        unbind_prompt_documents()
+        data_manager.close()
+        assert load_prompt_text(prompt) == "file copy"

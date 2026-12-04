@@ -4,10 +4,16 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, cast
 
 from ..datasource_payloads import validate_datasource_create_payload
 from ..domain.models import DataSource
+from ..prompt_documents import (
+    prompt_views,
+    resolve_prompt_file,
+    validate_prompt_body,
+)
 from .health import SourceHealth, classify_source_health
 
 logger = logging.getLogger(__name__)
@@ -42,6 +48,23 @@ class ConsoleStorage:
 
     def delete_datasource(self, datasource_id: str) -> bool:
         return bool(self.repository.delete(datasource_id))
+
+    def list_prompts(self, prompts_dir: Path) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+        try:
+            saved = self.data_manager.list_prompt_documents()
+            return prompt_views(prompts_dir, saved), None
+        except Exception as exc:
+            logger.error("读取提示词失败: %s", type(exc).__name__)
+            return [], "读取提示词失败，请稍后重试"
+
+    def save_prompt(self, prompts_dir: Path, name: str, body: str) -> None:
+        path = resolve_prompt_file(prompts_dir, name)
+        text = validate_prompt_body(body)
+        self.data_manager.save_prompt_document(name, text)
+        try:
+            path.write_text(text, encoding="utf-8")
+        except OSError:
+            logger.warning("提示词已写入数据库，写回文件失败 %s", name)
 
     def load_source_health(self, now: datetime) -> Tuple[List[SourceHealth], Optional[str]]:
         try:
@@ -85,6 +108,12 @@ class LazyConsoleStorage:
 
     def delete_datasource(self, datasource_id: str) -> bool:
         return self._storage().delete_datasource(datasource_id)
+
+    def list_prompts(self, prompts_dir: Path) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+        return self._storage().list_prompts(prompts_dir)
+
+    def save_prompt(self, prompts_dir: Path, name: str, body: str) -> None:
+        self._storage().save_prompt(prompts_dir, name, body)
 
     def load_source_health(self, now: datetime) -> Tuple[List[SourceHealth], Optional[str]]:
         return self._storage().load_source_health(now)

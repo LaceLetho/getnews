@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>提示词</h1>
+<p class="lede">可以查看和修改。保存后分析服务下次读取时使用新内容；本机文件可写时会同步写回 prompts 目录。</p>
+{% if flash %}<p class="banner ok">{{ flash }}</p>{% endif %}
+{% if flash_error %}<p class="banner error">{{ flash_error }}</p>{% endif %}
+{% if list_error %}<p class="banner error">{{ list_error }}</p>{% endif %}
+{% if error %}<p class="banner error">{{ error }}</p>{% endif %}
+
+{% if prompts %}
+<div class="prompt-list">
+  {% for item in prompts %}
+  <section class="panel" id="prompt-{{ item.name }}">
+    <div class="prompt-head">
+      <h2>{{ item.title }}</h2>
+      <span class="prompt-name">{{ item.name }}{% if item.customized %} · 已覆盖文件{% endif %}</span>
+    </div>
+    <form method="post" action="/prompts/{{ item.name }}" class="stack">
+      <textarea class="prompt-body" name="body" spellcheck="false">{{ item.body }}</textarea>
+      <div class="prompt-actions">
+        <button type="submit">保存</button>
+      </div>
+    </form>
+  </section>
+  {% endfor %}
+</div>
+{% elif not list_error %}
+<p class="empty">prompts 目录里没有提示词。</p>
+{% endif %}
+{% endblock %}

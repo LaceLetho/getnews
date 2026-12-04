@@ -7,10 +7,11 @@ Railway calls happen only while a request is being handled.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import FastAPI, Request
 from fastapi.responses import RedirectResponse
@@ -20,6 +21,11 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from ..datasource_payloads import DataSourcePayloadValidationError
 from ..domain.models import DataSourceAlreadyExistsError, DataSourceInUseError
+from ..prompt_documents import (
+    PromptValidationError,
+    UnknownPromptError,
+    prompts_directory,
+)
 from .auth import LoginThrottle, passwords_match, session_secret
 from .railway_logs import (
     ALLOWED_LOG_WINDOWS,
@@ -36,6 +42,7 @@ from .summary import (
     summarize_datasource_config,
 )
 
+logger = logging.getLogger(__name__)
 PACKAGE_DIR = Path(__file__).resolve().parent
 TEMPLATE_DIR = PACKAGE_DIR / "templates"
 STATIC_DIR = PACKAGE_DIR / "static"
@@ -48,6 +55,7 @@ def create_console_app(
     *,
     storage: Optional[Any] = None,
     log_client_factory: Optional[Callable[[], RailwayLogClient]] = None,
+    prompts_dir: Optional[Path] = None,
 ) -> FastAPI:
     """Build the console app. An empty password refuses startup."""
     if not str(password or "").strip():
@@ -60,6 +68,7 @@ def create_console_app(
     app.state.log_client_factory = log_client_factory or (
         lambda: build_railway_log_client_from_env(os.environ)
     )
+    app.state.prompts_dir = Path(prompts_dir) if prompts_dir is not None else prompts_directory()
     templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
 
     @app.middleware("http")
@@ -178,6 +187,43 @@ def create_console_app(
             request.session["flash"] = "数据源已删除"
         return RedirectResponse("/datasources", status_code=303)
 
+    @app.get("/prompts")
+    async def prompts_page(request: Request):
+        return _render_prompts(templates, request, app)
+
+    @app.post("/prompts/{name}")
+    async def save_prompt(name: str, request: Request):
+        form = await request.form()
+        body = form.get("body")
+        text = body if isinstance(body, str) else ""
+        try:
+            app.state.storage.save_prompt(app.state.prompts_dir, name, text)
+        except UnknownPromptError as exc:
+            return _render_prompts(templates, request, app, error=str(exc), status_code=404)
+        except PromptValidationError as exc:
+            return _render_prompts(
+                templates,
+                request,
+                app,
+                error=str(exc),
+                draft_name=name,
+                draft_body=text,
+                status_code=422,
+            )
+        except Exception as exc:
+            logger.error("保存提示词失败: %s", type(exc).__name__)
+            return _render_prompts(
+                templates,
+                request,
+                app,
+                error="保存提示词失败，请稍后重试",
+                draft_name=name,
+                draft_body=text,
+                status_code=500,
+            )
+        request.session["flash"] = "提示词已保存"
+        return RedirectResponse(f"/prompts#prompt-{name}", status_code=303)
+
     @app.get("/logs")
     async def logs_page(request: Request):
         hours = _parse_hours(request.query_params.get("hours"))
@@ -264,6 +310,43 @@ def _render_datasources(
             "list_error": list_error,
             "error": error,
             "form_values": form_values or {},
+            "flash": request.session.pop("flash", None),
+            "flash_error": request.session.pop("flash_error", None),
+        },
+        status_code=status_code,
+    )
+
+
+def _render_prompts(
+    templates: Jinja2Templates,
+    request: Request,
+    app: FastAPI,
+    error: Optional[str] = None,
+    draft_name: Optional[str] = None,
+    draft_body: Optional[str] = None,
+    status_code: int = 200,
+):
+    prompts: List[Dict[str, Any]] = []
+    list_error = None
+    try:
+        prompts, list_error = app.state.storage.list_prompts(app.state.prompts_dir)
+    except Exception as exc:
+        logger.error("读取提示词失败: %s", type(exc).__name__)
+        list_error = "读取提示词失败，请稍后重试"
+    if draft_name is not None and draft_body is not None:
+        for item in prompts:
+            if item["name"] == draft_name:
+                item["body"] = draft_body
+    return _render(
+        templates,
+        request,
+        "prompts.html",
+        {
+            "title": "提示词",
+            "show_nav": True,
+            "prompts": prompts,
+            "list_error": list_error,
+            "error": error,
             "flash": request.session.pop("flash", None),
             "flash_error": request.session.pop("flash_error", None),
         },

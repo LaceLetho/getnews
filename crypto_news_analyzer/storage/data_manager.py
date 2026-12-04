@@ -413,6 +413,22 @@ class DataManager:
                 CREATE INDEX IF NOT EXISTS idx_datasource_tags_tag
                 ON datasource_tags (tag)
             """)
+            if self.backend == "postgres":
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS prompt_documents (
+                        name TEXT PRIMARY KEY,
+                        body TEXT NOT NULL,
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+            else:
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS prompt_documents (
+                        name TEXT PRIMARY KEY,
+                        body TEXT NOT NULL,
+                        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
 
             self._ensure_crawl_status_rest_results(cursor)
             self._ensure_datasources_without_purpose(cursor)
@@ -497,6 +513,36 @@ class DataManager:
         column_names = {row[1] for row in cursor.fetchall()}
         if "rest_results" not in column_names:
             cursor.execute("ALTER TABLE crawl_status ADD COLUMN rest_results TEXT")
+
+    def list_prompt_documents(self) -> Dict[str, str]:
+        """Return saved prompt bodies keyed by filename."""
+        with self._lock:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("SELECT name, body FROM prompt_documents")
+                rows = cursor.fetchall()
+        return {row["name"]: row["body"] for row in rows}
+
+    def get_prompt_document(self, name: str) -> Optional[str]:
+        """Return one saved prompt, or None when this filename has no override."""
+        return self.list_prompt_documents().get(name)
+
+    def save_prompt_document(self, name: str, body: str) -> None:
+        """Insert or replace a prompt body shared by console and analysis."""
+        with self._lock:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    self._sql("""
+                        INSERT INTO prompt_documents (name, body, updated_at)
+                        VALUES (?, ?, CURRENT_TIMESTAMP)
+                        ON CONFLICT(name) DO UPDATE SET
+                            body = excluded.body,
+                            updated_at = CURRENT_TIMESTAMP
+                    """),
+                    (name, body),
+                )
+                conn.commit()
 
     @contextmanager
     def _get_connection(self):

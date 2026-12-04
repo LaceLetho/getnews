@@ -20,6 +20,7 @@ from crypto_news_analyzer.config.llm_registry import (
 )
 from crypto_news_analyzer.domain.repositories import ContentRepository
 from crypto_news_analyzer.models import SemanticSearchConfig
+from crypto_news_analyzer.prompt_documents import load_prompt_text
 from crypto_news_analyzer.semantic_search.embedding_service import EmbeddingService
 
 OpenAI: Any
@@ -857,7 +858,7 @@ class SemanticSearchService:
         return "\n".join(["## 关键信号", "", *signal_blocks]).strip()
 
     def _load_prompt(self, path: Path) -> str:
-        return path.read_text(encoding="utf-8")
+        return load_prompt_text(path)
 
     def _llm_complete(
         self,
