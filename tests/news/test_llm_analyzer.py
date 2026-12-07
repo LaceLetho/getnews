@@ -254,6 +254,11 @@ class TestLLMAnalyzer:
         # 第二条是X内容，标题会被跳过，但内容应该在
         assert "以太坊成功完成最新升级" in user_prompt
         assert "SEC批准比特币ETF" in user_prompt
+        # 当前时间在新闻和输出要求之后，避免改写可缓存前缀
+        json_instruction = "请按照要求输出JSON格式的分析结果。"
+        assert json_instruction in user_prompt
+        assert user_prompt.index("# Current Time") > user_prompt.index(json_instruction)
+        assert user_prompt.strip().splitlines()[-2] == "# Current Time"
 
     def test_disabled_market_summary_skips_fetch_and_context(
         self, mock_content_items, mock_market_snapshot

@@ -854,6 +854,7 @@ class LLMAnalyzer:
         1. 市场快照（Current Market Context）
         2. 已发送消息缓存（Outdated News）
         3. 待分析的新闻内容
+        4. 当前时间（Current Time，放在末尾以保持前缀缓存）
 
         Args:
             items: 内容项列表
@@ -865,7 +866,7 @@ class LLMAnalyzer:
             用户提示词字符串
         """
         from email.utils import format_datetime
-        from ..utils.timezone_utils import convert_to_utc8
+        from ..utils.timezone_utils import convert_to_utc8, now_utc8
 
         prompt_parts = []
 
@@ -904,6 +905,11 @@ class LLMAnalyzer:
             prompt_parts.append(f"发布时间: {rfc2822_time}")
 
         prompt_parts.append("\n\n请按照要求输出JSON格式的分析结果。")
+
+        # 时钟每次都会变。放在用户提示词末尾，系统提示词、市场快照和旧闻仍是稳定前缀。
+        prompt_parts.append("")
+        prompt_parts.append("# Current Time")
+        prompt_parts.append(format_datetime(now_utc8()))
 
         return "\n".join(prompt_parts)
 
