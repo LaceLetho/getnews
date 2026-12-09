@@ -59,6 +59,7 @@ class SourceHealth:
     last_ingested_at: Optional[datetime]
     attempt_count: int
     error_count: int
+    published_item_count: int = 0
 
     @property
     def label(self) -> str:
@@ -86,6 +87,7 @@ def classify_source_health(
     crawl_statuses: Sequence[CrawlStatus],
     content_activity: Dict[Tuple[str, str], datetime],
     now: datetime,
+    published_counts: Optional[Dict[Tuple[str, str], int]] = None,
 ) -> List[SourceHealth]:
     """Classify each configured datasource from crawl attempts in the given window.
 
@@ -94,6 +96,7 @@ def classify_source_health(
     尚无记录 until a crawl writes rest_results.
     """
     current = _as_naive_utc(now)
+    counts = published_counts or {}
     attempts = _flatten_attempts(crawl_statuses)
     grouped: Dict[Tuple[str, str], List[SourceAttempt]] = {}
     for attempt in attempts:
@@ -112,6 +115,7 @@ def classify_source_health(
                 attempts=grouped.get(key, []),
                 fresh_after=fresh_after,
                 last_ingested_at=content_activity.get(key),
+                published_item_count=counts.get(key, 0),
             )
         )
 
@@ -125,6 +129,7 @@ def _classify_attempts(
     attempts: Sequence[SourceAttempt],
     fresh_after: datetime,
     last_ingested_at: Optional[datetime],
+    published_item_count: int = 0,
 ) -> SourceHealth:
     ordered = sorted(attempts, key=lambda item: item.execution_time, reverse=True)
     successes = [item for item in ordered if item.status == "success"]
@@ -162,6 +167,7 @@ def _classify_attempts(
         last_ingested_at=ingested_at,
         attempt_count=len(ordered),
         error_count=len(errors),
+        published_item_count=published_item_count,
     )
 
 

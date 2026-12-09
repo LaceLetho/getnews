@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -29,7 +30,7 @@ from crypto_news_analyzer.console.railway_logs import (
 from crypto_news_analyzer.console.storage import ConsoleStorage
 from crypto_news_analyzer.console.summary import summarize_datasource_config
 from crypto_news_analyzer.domain.models import DataSource, IngestionJob
-from crypto_news_analyzer.models import CrawlResult, CrawlStatus, StorageConfig
+from crypto_news_analyzer.models import ContentItem, CrawlResult, CrawlStatus, StorageConfig
 from crypto_news_analyzer.storage.data_manager import DataManager
 from crypto_news_analyzer.storage.repositories import SQLiteDataSourceRepository
 
@@ -209,6 +210,88 @@ def test_classify_source_health_covers_each_state_and_legacy_rows():
     assert rows[("x", "Broken")].last_error == "auth"
     assert rows[("rest_api", "Quiet")].status == "empty"
     assert rows[("rest_api", "New")].status == "unknown"
+
+
+def _content_item(source_type: str, name: str, publish_time: datetime, suffix: str) -> ContentItem:
+    return ContentItem(
+        id=f"{source_type}-{name}-{suffix}",
+        title=f"{name} {suffix}",
+        content="body",
+        url=f"https://example.com/{source_type}/{name}/{suffix}",
+        publish_time=publish_time,
+        source_name=name,
+        source_type=source_type,
+    )
+
+
+def test_published_item_counts_follow_publish_time_window(tmp_path: Path):
+    manager = DataManager(StorageConfig(database_path=str(tmp_path / "counts.db")))
+    now = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+    try:
+        manager.add_content_items(
+            [
+                _content_item("rss", "Fresh", now - timedelta(hours=1), "recent"),
+                _content_item("rss", "Fresh", now - timedelta(hours=24), "edge"),
+                _content_item("rss", "Fresh", now - timedelta(hours=24, seconds=1), "old"),
+                _content_item("rss", "Fresh", now + timedelta(minutes=5), "future"),
+                _content_item("rest_api", "Quiet", now - timedelta(hours=2), "recent"),
+                _content_item("x", "Fresh", now - timedelta(minutes=30), "other-type"),
+            ]
+        )
+        counts = {
+            (row["source_type"], row["source_name"]): row["item_count"]
+            for row in manager.count_published_items_by_source(now - timedelta(hours=24), now)
+        }
+    finally:
+        manager.close()
+
+    assert counts == {
+        ("rss", "Fresh"): 2,
+        ("rest_api", "Quiet"): 1,
+        ("x", "Fresh"): 1,
+    }
+
+
+def _published_count_cell(html: str, name: str) -> str:
+    match = re.search(
+        rf"<td>{name}</td>\s*<td>[^<]*</td>\s*<td>[^<]*</td>\s*<td>([^<]*)</td>",
+        html,
+    )
+    assert match is not None, html
+    return match.group(1).strip()
+
+
+def test_health_page_counts_items_published_in_the_last_24_hours(tmp_path: Path):
+    data_manager = DataManager(StorageConfig(database_path=str(tmp_path / "health.db")))
+    storage = ConsoleStorage(data_manager, SQLiteDataSourceRepository(data_manager))
+    now = datetime.now(timezone.utc)
+    try:
+        storage.repository.save(DataSource.create(name="CoinDesk", source_type="rss"))
+        storage.repository.save(DataSource.create(name="Silent", source_type="rss"))
+        data_manager.add_content_items(
+            [
+                _content_item("rss", "CoinDesk", now - timedelta(hours=1), "a"),
+                _content_item("rss", "CoinDesk", now - timedelta(hours=2), "b"),
+                _content_item("rss", "CoinDesk", now - timedelta(hours=30), "old"),
+            ]
+        )
+        data_manager.save_crawl_status(
+            CrawlStatus(
+                rss_results=[_result("CoinDesk", item_count=7)],
+                x_results=[],
+                total_items=7,
+                execution_time=now,
+            )
+        )
+        client = _client(storage)
+        _login(client)
+        page = client.get("/")
+        assert page.status_code == 200
+        assert "<th>最近24小时条数</th>" in page.text
+        assert _published_count_cell(page.text, "CoinDesk") == "2"
+        assert _published_count_cell(page.text, "Silent") == "0"
+    finally:
+        data_manager.close()
 
 
 def test_crawl_status_round_trip_keeps_rest_results_and_reads_legacy_rows(tmp_path: Path):

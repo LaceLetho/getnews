@@ -1091,6 +1091,35 @@ class DataManager:
             )
         return activity
 
+    def count_published_items_by_source(
+        self, since: datetime, until: datetime
+    ) -> List[Dict[str, Any]]:
+        """Count content items whose publish_time falls in [since, until], by source."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                self._sql("""
+                    SELECT source_type,
+                           source_name,
+                           COUNT(*) AS item_count
+                    FROM content_items
+                    WHERE publish_time >= ?
+                      AND publish_time <= ?
+                    GROUP BY source_type, source_name
+                """),
+                (since.isoformat(), until.isoformat()),
+            )
+            rows = cursor.fetchall()
+
+        return [
+            {
+                "source_type": row["source_type"],
+                "source_name": row["source_name"],
+                "item_count": int(row["item_count"]),
+            }
+            for row in rows
+        ]
+
     def _crawl_status_from_row(self, row: Any) -> Optional[CrawlStatus]:
         """Build a CrawlStatus from a database row, treating missing REST data as empty."""
         if not row:

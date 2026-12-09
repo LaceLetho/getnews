@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -139,7 +139,7 @@ def create_console_app(
 
     @app.get("/")
     async def health_page(request: Request):
-        rows, error = app.state.storage.load_source_health(datetime.now())
+        rows, error = app.state.storage.load_source_health(datetime.now(timezone.utc))
         return _render(
             templates,
             request,
@@ -363,7 +363,7 @@ def _health_view(row: Any) -> Dict[str, Any]:
         "last_attempt_at": _format_time(row.last_attempt_at),
         "last_success_at": _format_time(row.last_success_at),
         "last_error": row.last_error or "—",
-        "last_item_count": "—" if row.last_item_count is None else row.last_item_count,
+        "published_item_count": row.published_item_count,
         "last_ingested_at": _format_time(row.last_ingested_at),
         "attempt_count": row.attempt_count,
         "error_count": row.error_count,

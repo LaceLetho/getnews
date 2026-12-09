@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, cast
 
@@ -69,18 +69,28 @@ class ConsoleStorage:
     def load_source_health(self, now: datetime) -> Tuple[List[SourceHealth], Optional[str]]:
         try:
             since = now - HEALTH_WINDOW
+            published_now = _as_utc(now)
             statuses = self.data_manager.get_recent_crawl_statuses(since)
             activity_rows = self.data_manager.get_content_activity_since(since)
+            published_rows = self.data_manager.count_published_items_by_source(
+                published_now - HEALTH_WINDOW,
+                published_now,
+            )
             datasources = self.list_datasources()
             activity = {
                 (row["source_type"], row["source_name"]): row["last_created_at"]
                 for row in activity_rows
+            }
+            published_counts = {
+                (row["source_type"], row["source_name"]): row["item_count"]
+                for row in published_rows
             }
             rows = classify_source_health(
                 [(item.source_type, item.name) for item in datasources],
                 statuses,
                 activity,
                 now,
+                published_counts,
             )
             return rows, None
         except Exception as exc:
@@ -117,3 +127,9 @@ class LazyConsoleStorage:
 
     def load_source_health(self, now: datetime) -> Tuple[List[SourceHealth], Optional[str]]:
         return self._storage().load_source_health(now)
+
+
+def _as_utc(now: datetime) -> datetime:
+    if now.tzinfo is None:
+        return now.replace(tzinfo=timezone.utc)
+    return now.astimezone(timezone.utc)

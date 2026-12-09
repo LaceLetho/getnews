@@ -13,7 +13,7 @@
         <th>名称</th>
         <th>最近尝试</th>
         <th>最近成功</th>
-        <th>最近条数</th>
+        <th>最近24小时条数</th>
         <th>最近入库</th>
         <th>失败 / 尝试</th>
         <th>最近错误</th>
@@ -27,7 +27,7 @@
         <td>{{ row.name }}</td>
         <td>{{ row.last_attempt_at }}</td>
         <td>{{ row.last_success_at }}</td>
-        <td>{{ row.last_item_count }}</td>
+        <td>{{ row.published_item_count }}</td>
         <td>{{ row.last_ingested_at }}</td>
         <td>{{ row.error_count }} / {{ row.attempt_count }}</td>
         <td class="error-cell">{{ row.last_error }}</td>
