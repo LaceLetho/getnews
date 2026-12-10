@@ -482,7 +482,6 @@ class TestLLMAnalyzer:
             items=items,
             system_prompt="system prompt",
             market_snapshot=mock_market_snapshot,
-            is_scheduled=False,
             historical_titles=["手动历史标题"],
         )
 
@@ -526,7 +525,6 @@ class TestLLMAnalyzer:
             items=items,
             system_prompt="system prompt",
             market_snapshot=mock_market_snapshot,
-            is_scheduled=False,
             historical_titles=[],
         )
 
@@ -563,7 +561,6 @@ class TestLLMAnalyzer:
             items=items,
             system_prompt="system prompt",
             market_snapshot=mock_market_snapshot,
-            is_scheduled=False,
             historical_titles=[],
         )
 
@@ -602,7 +599,6 @@ class TestLLMAnalyzer:
             items=items,
             system_prompt="system prompt",
             market_snapshot=mock_market_snapshot,
-            is_scheduled=False,
             historical_titles=[],
         )
 
@@ -643,7 +639,6 @@ class TestLLMAnalyzer:
             items=items,
             system_prompt="system prompt",
             market_snapshot=mock_market_snapshot,
-            is_scheduled=False,
             historical_titles=[],
         )
 
@@ -737,7 +732,6 @@ class TestLLMAnalyzer:
             items=items,
             system_prompt="system prompt",
             market_snapshot=mock_market_snapshot,
-            is_scheduled=False,
             historical_titles=[],
         )
 
@@ -787,7 +781,6 @@ class TestLLMAnalyzer:
                 items=items,
                 system_prompt="system prompt",
                 market_snapshot=mock_market_snapshot,
-                is_scheduled=False,
                 historical_titles=[],
             )
 
@@ -816,7 +809,6 @@ class TestLLMAnalyzer:
             items=[self._make_content_item("batch-1", "第一批输入标题")],
             system_prompt="system prompt",
             market_snapshot=mock_market_snapshot,
-            is_scheduled=False,
             historical_titles=[],
         )
 

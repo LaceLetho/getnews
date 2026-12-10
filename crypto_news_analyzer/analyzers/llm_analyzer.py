@@ -26,7 +26,7 @@ from ..config.llm_registry import (
     build_thinking_request_fields,
     resolve_model_runtime,
 )
-from ..models import ContentItem, StorageConfig
+from ..models import ContentItem
 from ..prompt_documents import load_prompt_text
 from ..utils.conversation_cache import ConversationIdManager
 from .market_snapshot_service import MarketSnapshotService, MarketSnapshot
@@ -35,7 +35,6 @@ from .structured_output_manager import (
     StructuredAnalysisResult,
     BatchAnalysisResult,
 )
-from ..storage.cache_manager import SentMessageCacheManager
 from ..utils.errors import ContentFilterError
 
 try:
@@ -98,11 +97,8 @@ class LLMAnalyzer:
         temperature: float = 0.5,
         batch_size: int = 10,
         cache_ttl_minutes: int = 30,
-        cached_messages_hours: int = 24,
         market_summary_enabled: bool = True,
         mock_mode: bool = False,
-        cache_manager: Optional[SentMessageCacheManager] = None,
-        storage_config: Optional[StorageConfig] = None,
         conversation_id: Optional[str] = None,
         config: Optional[Dict[str, Any]] = None,
     ):
@@ -119,11 +115,8 @@ class LLMAnalyzer:
             temperature: 温度参数
             batch_size: 批量分析的批次大小
             cache_ttl_minutes: 缓存有效期（分钟）
-            cached_messages_hours: 缓存消息的时间范围（小时）
             market_summary_enabled: 是否在新闻分析前获取市场快照并写入提示词
             mock_mode: 是否使用模拟模式（用于测试）
-            cache_manager: 已发送消息缓存管理器（可选）
-            storage_config: 存储配置（用于创建缓存管理器，可选）
             conversation_id: 会话ID（用于提高缓存命中率，如果为None则自动生成）
             config: 完整配置字典（用于传递给子组件）
         """
@@ -155,7 +148,6 @@ class LLMAnalyzer:
         self.analysis_prompt_path = Path(analysis_prompt_path)
         self.temperature = temperature
         self.cache_ttl_minutes = cache_ttl_minutes
-        self.cached_messages_hours = cached_messages_hours
         self.market_summary_enabled = market_summary_enabled
         self.mock_mode = mock_mode
         self.config = config or {}
@@ -171,15 +163,6 @@ class LLMAnalyzer:
         self.conversation_id = (
             conversation_id or conversation_id_manager.get_or_create_conversation_id("llm_analyzer")
         )
-
-        # 初始化缓存管理器
-        self.cache_manager = cache_manager
-        if not self.cache_manager and storage_config:
-            try:
-                self.cache_manager = SentMessageCacheManager(storage_config)
-                self.logger.info("已创建缓存管理器实例")
-            except Exception as e:
-                self.logger.warning(f"创建缓存管理器失败: {e}")
 
         # 初始化OpenAI客户端
         self.client = None
@@ -282,7 +265,6 @@ class LLMAnalyzer:
         self,
         items: List[ContentItem],
         use_cached_snapshot: bool = True,
-        is_scheduled: bool = False,
         historical_titles: Optional[List[str]] = None,
     ) -> List[StructuredAnalysisResult]:
         """
@@ -291,8 +273,7 @@ class LLMAnalyzer:
         Args:
             items: 内容项列表
             use_cached_snapshot: 是否使用缓存的市场快照
-            is_scheduled: 是否为定时任务（True时使用全局缓存，False时使用historical_titles）
-            historical_titles: 手动调用时传入的历史标题列表
+            historical_titles: 调用方传入的历史标题，用作去重上下文
 
         Returns:
             结构化分析结果列表
@@ -313,7 +294,7 @@ class LLMAnalyzer:
             self.logger.info(f"静态系统提示词长度: {len(system_prompt)} 字符")
 
             results = self._analyze_batch_with_structured_output(
-                items, system_prompt, market_snapshot, is_scheduled, historical_titles
+                items, system_prompt, market_snapshot, historical_titles
             )
 
             self.logger.info(f"批量分析完成，返回 {len(results)} 条结果")
@@ -381,8 +362,8 @@ class LLMAnalyzer:
                 f"{analysis_template}\n\n# Current Market Context\n{market_snapshot.content}"
             )
 
-        # 替换 ${outdated_news} 占位符
-        outdated_news = self._get_formatted_cached_messages(hours=self.cached_messages_hours)
+        # 去重上下文由调用方传入的历史标题提供，废弃方法不再读取全局缓存。
+        outdated_news = "无"
         if "${outdated_news}" in system_prompt:
             system_prompt = system_prompt.replace("${outdated_news}", outdated_news)
         else:
@@ -394,7 +375,7 @@ class LLMAnalyzer:
         """
         构建静态系统提示词（不包含动态内容）
 
-        这是新的推荐方法，将动态内容（市场快照、缓存消息）移到用户提示词中，
+        这是新的推荐方法，将动态内容（市场快照、历史标题）移到用户提示词中，
         以提高LLM缓存命中率。
 
         Returns:
@@ -412,31 +393,6 @@ class LLMAnalyzer:
         self._cached_system_prompt = analysis_template
 
         return analysis_template
-
-    def _get_formatted_cached_messages(self, hours: int = 6) -> str:
-        """
-        获取格式化的缓存消息
-
-        Args:
-            hours: 时间范围（小时），默认6小时
-
-        Returns:
-            格式化后的缓存消息文本，如果没有缓存管理器或缓存为空则返回"无"
-        """
-        if not self.cache_manager:
-            self.logger.debug("未配置缓存管理器，Outdated News将显示'无'")
-            return "无"
-
-        try:
-            formatted_messages = self.cache_manager.format_cached_messages_for_prompt(hours=hours)
-            if formatted_messages == "无":
-                self.logger.info(f"过去{hours}小时内没有已发送的消息缓存，Outdated News显示'无'")
-            else:
-                self.logger.info(f"已获取格式化的缓存消息，包含过去{hours}小时的已发送内容")
-            return formatted_messages
-        except Exception as e:
-            self.logger.warning(f"获取缓存消息失败: {e}，Outdated News将显示'无'")
-            return "无"
 
     def _format_historical_titles(self, titles: List[str]) -> str:
         """
@@ -488,7 +444,6 @@ class LLMAnalyzer:
         items: List[ContentItem],
         system_prompt: str,
         market_snapshot: Optional[MarketSnapshot],
-        is_scheduled: bool = False,
         historical_titles: Optional[List[str]] = None,
     ) -> List[StructuredAnalysisResult]:
         """
@@ -498,8 +453,7 @@ class LLMAnalyzer:
             items: 内容项列表
             system_prompt: 静态系统提示词
             market_snapshot: 市场快照对象
-            is_scheduled: 是否为定时任务（True时使用全局缓存，False时使用historical_titles）
-            historical_titles: 手动调用时传入的历史标题列表
+            historical_titles: 调用方传入的历史标题，并在批次之间滚动累积
 
         Returns:
             结构化分析结果列表
@@ -516,14 +470,10 @@ class LLMAnalyzer:
         batch_number = 0
 
         while pending:
-            batch_historical_titles = (
-                historical_titles if is_scheduled else rolling_historical_titles
-            )
             batch = self._take_items_within_user_input_budget(
                 pending,
                 market_snapshot,
-                is_scheduled,
-                batch_historical_titles,
+                rolling_historical_titles,
             )
             if not batch:
                 break
@@ -534,7 +484,7 @@ class LLMAnalyzer:
 
             try:
                 user_prompt = self._build_user_prompt_with_context(
-                    batch, market_snapshot, is_scheduled, batch_historical_titles
+                    batch, market_snapshot, rolling_historical_titles
                 )
 
                 # 构建消息列表
@@ -581,11 +531,10 @@ class LLMAnalyzer:
                 # 提取结果
                 if isinstance(batch_result, BatchAnalysisResult):
                     all_results.extend(batch_result.results)
-                    if not is_scheduled:
-                        rolling_historical_titles = self._deduplicate_titles_preserving_order(
-                            rolling_historical_titles
-                            + self._extract_result_titles(batch_result.results)
-                        )
+                    rolling_historical_titles = self._deduplicate_titles_preserving_order(
+                        rolling_historical_titles
+                        + self._extract_result_titles(batch_result.results)
+                    )
                     self.logger.info(f"批次返回 {len(batch_result.results)} 条结果")
                 else:
                     self.logger.warning(f"批次返回格式异常: {type(batch_result)}")
@@ -633,13 +582,10 @@ class LLMAnalyzer:
                         # 提取结果
                         if isinstance(batch_result, BatchAnalysisResult):
                             all_results.extend(batch_result.results)
-                            if not is_scheduled:
-                                rolling_historical_titles = (
-                                    self._deduplicate_titles_preserving_order(
-                                        rolling_historical_titles
-                                        + self._extract_result_titles(batch_result.results)
-                                    )
-                                )
+                            rolling_historical_titles = self._deduplicate_titles_preserving_order(
+                                rolling_historical_titles
+                                + self._extract_result_titles(batch_result.results)
+                            )
                             self.logger.info(
                                 f"Grok备用模型批次返回 {len(batch_result.results)} 条结果"
                             )
@@ -660,14 +606,12 @@ class LLMAnalyzer:
                         batch,
                         system_prompt,
                         market_snapshot,
-                        is_scheduled,
-                        batch_historical_titles,
+                        rolling_historical_titles,
                     )
                     all_results.extend(recovered)
-                    if not is_scheduled:
-                        rolling_historical_titles = self._deduplicate_titles_preserving_order(
-                            rolling_historical_titles + self._extract_result_titles(recovered)
-                        )
+                    rolling_historical_titles = self._deduplicate_titles_preserving_order(
+                        rolling_historical_titles + self._extract_result_titles(recovered)
+                    )
                     continue
 
                 self.logger.error(f"批次分析失败: {e}")
@@ -699,7 +643,6 @@ class LLMAnalyzer:
         self,
         items: List[ContentItem],
         market_snapshot: Optional[MarketSnapshot],
-        is_scheduled: bool,
         historical_titles: Optional[List[str]],
     ) -> List[ContentItem]:
         """按条数上限和模型输入上限取出下一批内容。"""
@@ -713,7 +656,6 @@ class LLMAnalyzer:
             prompt = self._build_user_prompt_with_context(
                 selected + [item],
                 market_snapshot,
-                is_scheduled,
                 historical_titles,
             )
             if estimate_text_tokens(prompt) <= budget:
@@ -726,7 +668,6 @@ class LLMAnalyzer:
                     item,
                     budget,
                     market_snapshot,
-                    is_scheduled,
                     historical_titles,
                 )
             )
@@ -746,7 +687,6 @@ class LLMAnalyzer:
         item: ContentItem,
         budget: int,
         market_snapshot: Optional[MarketSnapshot],
-        is_scheduled: bool,
         historical_titles: Optional[List[str]],
     ) -> ContentItem:
         """把单条正文截到用户输入预算以内。"""
@@ -759,7 +699,6 @@ class LLMAnalyzer:
             prompt = self._build_user_prompt_with_context(
                 [candidate],
                 market_snapshot,
-                is_scheduled,
                 historical_titles,
             )
             if estimate_text_tokens(prompt) <= budget:
@@ -793,7 +732,6 @@ class LLMAnalyzer:
         batch: List[ContentItem],
         system_prompt: str,
         market_snapshot: Optional[MarketSnapshot],
-        is_scheduled: bool,
         historical_titles: Optional[List[str]],
     ) -> List[StructuredAnalysisResult]:
         """输入超限时把当前批次拆小或截断后重试。"""
@@ -808,19 +746,15 @@ class LLMAnalyzer:
                 batch[:midpoint],
                 system_prompt,
                 market_snapshot,
-                is_scheduled,
                 historical_titles,
             )
-            next_titles = historical_titles
-            if not is_scheduled:
-                next_titles = self._deduplicate_titles_preserving_order(
-                    list(historical_titles or []) + self._extract_result_titles(first)
-                )
+            next_titles = self._deduplicate_titles_preserving_order(
+                list(historical_titles or []) + self._extract_result_titles(first)
+            )
             second = self._analyze_batch_with_structured_output(
                 batch[midpoint:],
                 system_prompt,
                 market_snapshot,
-                is_scheduled,
                 next_titles,
             )
             return list(first) + list(second)
@@ -836,7 +770,6 @@ class LLMAnalyzer:
             [shortened],
             system_prompt,
             market_snapshot,
-            is_scheduled,
             historical_titles,
         )
 
@@ -844,7 +777,6 @@ class LLMAnalyzer:
         self,
         items: List[ContentItem],
         market_snapshot: Optional[MarketSnapshot],
-        is_scheduled: bool = False,
         historical_titles: Optional[List[str]] = None,
     ) -> str:
         """
@@ -852,15 +784,14 @@ class LLMAnalyzer:
 
         新的提示词结构：
         1. 市场快照（Current Market Context）
-        2. 已发送消息缓存（Outdated News）
+        2. 历史标题（Outdated News）
         3. 待分析的新闻内容
         4. 当前时间（Current Time，放在末尾以保持前缀缓存）
 
         Args:
             items: 内容项列表
             market_snapshot: 市场快照对象
-            is_scheduled: 是否为定时任务（True时使用全局缓存，False时使用historical_titles）
-            historical_titles: 手动调用时传入的历史标题列表
+            historical_titles: 已汇报标题，用于去重
 
         Returns:
             用户提示词字符串
@@ -876,9 +807,7 @@ class LLMAnalyzer:
             prompt_parts.append("")
 
         prompt_parts.append("# Outdated News")
-        if is_scheduled:
-            outdated_news = self._get_formatted_cached_messages(hours=self.cached_messages_hours)
-        elif historical_titles:
+        if historical_titles:
             outdated_news = self._format_historical_titles(historical_titles)
         else:
             outdated_news = "无"

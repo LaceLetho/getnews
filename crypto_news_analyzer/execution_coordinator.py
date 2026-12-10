@@ -358,10 +358,8 @@ class MainController:
                 temperature=llm_config.temperature,
                 batch_size=llm_config.batch_size,
                 cache_ttl_minutes=llm_config.cache_ttl_minutes,
-                cached_messages_hours=llm_config.cached_messages_hours,
                 market_summary_enabled=llm_config.market_summary_enabled,
                 mock_mode=False,
-                storage_config=self.storage_config,  # 传入storage_config以创建缓存管理器
                 config=config_data,  # 传入完整配置
             )
 
@@ -933,7 +931,7 @@ class MainController:
 
         Args:
             trigger_chat_id: 触发命令的聊天ID（用于发送报告）
-            is_manual: 是否为手动触发（手动触发时不缓存消息）
+            is_manual: 是否为手动触发。手动触发不写入全局已发送缓存。
 
         Returns:
             工作流执行结果
@@ -968,7 +966,7 @@ class MainController:
             self._update_execution_progress(0.4, "analyzing")
             self.logger.info("开始内容分析阶段")
 
-            analysis_result = self._execute_analysis_stage(content_items, is_manual=is_manual)
+            analysis_result = self._execute_analysis_stage(content_items)
             if not analysis_result["success"]:
                 result["errors"].extend(analysis_result["errors"])
                 return result
@@ -999,7 +997,7 @@ class MainController:
                 report_content,
                 target_chat_id=trigger_chat_id,
                 categorized_items=categorized_items,
-                should_cache=not is_manual,  # 手动触发时不缓存
+                should_cache=not is_manual,
             )
 
             # 更新结果
@@ -1180,7 +1178,6 @@ class MainController:
     def _execute_analysis_stage(
         self,
         newly_crawled_items: List[ContentItem],
-        is_manual: bool = False,
         analysis_time_window_hours: Optional[int] = None,
         preloaded_content_items: Optional[List[ContentItem]] = None,
         manual_historical_titles: Optional[List[str]] = None,
@@ -1193,7 +1190,6 @@ class MainController:
 
         Args:
             newly_crawled_items: 刚爬取的内容项（用于日志记录）
-            is_manual: 是否为手动触发（手动触发时不包含 Outdated News）
             analysis_time_window_hours: 分析时间窗口（小时），传入时优先于配置
             preloaded_content_items: 预加载的待分析内容项（传入时不再重新查询数据库）
 
@@ -1241,15 +1237,10 @@ class MainController:
             llm_config = self.config_manager.config_data.get("llm_config", {})
             min_weight_score = llm_config.get("min_weight_score", 50)
 
-            # 批量分析内容（仅在定时任务时包含 Outdated News）
-            is_scheduled = not is_manual
-            analyzer_kwargs: Dict[str, Any] = {"is_scheduled": is_scheduled}
-            if is_manual:
-                analyzer_kwargs["historical_titles"] = list(manual_historical_titles or [])
-
+            # 分析只走手动触发的去重路径：调用方传入的历史标题，并在批次之间滚动累积。
             analysis_results = self.llm_analyzer.analyze_content_batch(
                 all_content_items,
-                **analyzer_kwargs,
+                historical_titles=list(manual_historical_titles or []),
             )
 
             # 分类内容 - 注意这里存储的是 StructuredAnalysisResult 而不是 ContentItem
@@ -1337,7 +1328,7 @@ class MainController:
             report_content: 报告内容
             target_chat_id: 目标聊天ID（如果提供，发送到该聊天；否则发送到TELEGRAM_CHANNEL_ID）
             categorized_items: 分类后的内容项（用于缓存）
-            should_cache: 是否缓存已发送消息（手动触发时为False，定时任务为True）
+            should_cache: 是否把本次报告写入全局已发送缓存
 
         Returns:
             发送结果字典
@@ -1370,7 +1361,6 @@ class MainController:
                 result["success"] = True
 
                 # 需求17.9: 报告发送成功后缓存已发送的消息
-                # 手动触发时不缓存，避免影响定时任务的去重逻辑
                 if should_cache and self.cache_repository and categorized_items:
                     try:
                         messages_to_cache = []
@@ -1400,7 +1390,7 @@ class MainController:
                         # 需求17.15: 缓存失败不影响主流程
                         self.logger.warning(f"缓存已发送消息失败: {str(cache_error)}")
                 elif not should_cache:
-                    self.logger.info("手动触发执行，跳过消息缓存以避免影响定时任务去重")
+                    self.logger.info("手动触发执行，跳过全局已发送消息缓存")
             else:
                 error_msg = f"报告发送失败: {send_result.error_message}"
                 self.logger.error(error_msg)
@@ -2237,7 +2227,6 @@ class MainController:
             # 执行分析阶段
             analysis_result = self._execute_analysis_stage(
                 content_items,
-                is_manual=True,
                 analysis_time_window_hours=time_window_hours,
                 preloaded_content_items=content_items,
                 manual_historical_titles=manual_historical_titles,

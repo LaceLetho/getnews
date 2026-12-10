@@ -822,7 +822,6 @@ class TestBatchAnalysisAndDeduplication:
             items=items,
             system_prompt="system prompt",
             market_snapshot=market_snapshot,
-            is_scheduled=False,
             historical_titles=["手动历史标题"],
         )
 
@@ -872,7 +871,6 @@ class TestBatchAnalysisAndDeduplication:
             items=items,
             system_prompt="system prompt",
             market_snapshot=market_snapshot,
-            is_scheduled=False,
             historical_titles=["手动历史标题"],
         )
 
