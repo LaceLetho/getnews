@@ -10,7 +10,10 @@ import json
 import logging
 import os
 import re
+import time
 from datetime import datetime, timezone
+
+import httpx
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 from typing import Any, Mapping, Optional
@@ -208,3 +211,73 @@ def read_log_tail(path: Path, max_bytes: int = TAIL_BYTES) -> tuple[str, bool]:
         if marker != -1:
             text = text[marker + 1 :]
     return text, truncated
+
+
+class LoggingTransport(httpx.BaseTransport):
+    def __init__(self, wrapped: httpx.BaseTransport, writer: LlmRequestLogWriter):
+        self._wrapped = wrapped
+        self._writer = writer
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        started_at = datetime.now(timezone.utc)
+        started = time.perf_counter()
+        request_headers = redact_headers(dict(request.headers))
+        request_body = redact_body(request.content)
+        url = redact_url(str(request.url))
+        try:
+            response = self._wrapped.handle_request(request)
+        except Exception as exc:
+            elapsed_ms = int((time.perf_counter() - started) * 1000)
+            self._safe_write(
+                format_exchange(
+                    started_at=started_at,
+                    method=request.method,
+                    url=url,
+                    request_headers=request_headers,
+                    request_body=request_body,
+                    elapsed_ms=elapsed_ms,
+                    error=f"{type(exc).__name__}: {exc}",
+                )
+            )
+            raise
+
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
+        if _request_is_stream(request.content):
+            response_body = "<streaming response not buffered>"
+        else:
+            try:
+                response.read()
+                response_body = redact_body(response.content)
+            except Exception as exc:
+                response_body = f"<response body unreadable: {type(exc).__name__}>"
+        self._safe_write(
+            format_exchange(
+                started_at=started_at,
+                method=request.method,
+                url=url,
+                request_headers=request_headers,
+                request_body=request_body,
+                elapsed_ms=elapsed_ms,
+                status_code=response.status_code,
+                response_headers=redact_headers(dict(response.headers)),
+                response_body=response_body,
+            )
+        )
+        return response
+
+    def close(self) -> None:
+        self._wrapped.close()
+
+    def _safe_write(self, record: str) -> None:
+        try:
+            self._writer.write(record)
+        except Exception:
+            logging.getLogger(__name__).warning("写入 LLM 请求日志失败", exc_info=True)
+
+
+def _request_is_stream(body: bytes) -> bool:
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    return isinstance(payload, dict) and payload.get("stream") is True

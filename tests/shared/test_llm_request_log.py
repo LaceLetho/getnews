@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 
+import pytest
+
 from crypto_news_analyzer.utils.llm_request_log import (
     format_exchange,
     redact_body,
@@ -115,3 +117,61 @@ def test_list_dates_and_tail_align_to_a_record(tmp_path: Path):
     assert text.startswith("===== record =====")
     assert read_log_tail(tmp_path / "missing.log") == ("", False)
     assert TAIL_BYTES == 1_048_576
+
+
+import httpx
+
+from crypto_news_analyzer.utils.llm_request_log import LoggingTransport
+
+
+def test_transport_logs_exchange_without_changing_the_outbound_request(tmp_path: Path):
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(201, json={"choices": [{"ok": True}]}, headers={"X-Api-Key": "resp-secret"})
+
+    path = tmp_path / LOG_FILENAME
+    writer = LlmRequestLogWriter(path)
+    transport = LoggingTransport(httpx.MockTransport(handler), writer)
+    try:
+        with httpx.Client(transport=transport) as client:
+            response = client.post(
+                "https://api.example/v1/chat/completions?api_key=sk-query",
+                headers={"Authorization": "Bearer sk-live", "Content-Type": "application/json"},
+                content=b'{"model":"grok","messages":[{"role":"user","content":"hi"}]}',
+            )
+        assert response.status_code == 201
+        assert response.json()["choices"][0]["ok"] is True
+    finally:
+        writer.close()
+
+    outbound = seen[0]
+    assert outbound.headers["Authorization"] == "Bearer sk-live"
+    text = path.read_text(encoding="utf-8")
+    assert "POST https://api.example/v1/chat/completions?api_key=%3Credacted%3E" in text
+    assert "Bearer sk-live" not in text
+    assert "sk-query" not in text
+    assert "resp-secret" not in text
+    assert '"content":"hi"' in text or '"content": "hi"' in text
+    assert "--- response 201 " in text
+    assert '"ok": true' in text or '"ok":true' in text
+
+
+def test_transport_logs_connection_errors_and_reraises(tmp_path: Path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("timed out", request=request)
+
+    path = tmp_path / LOG_FILENAME
+    writer = LlmRequestLogWriter(path)
+    transport = LoggingTransport(httpx.MockTransport(handler), writer)
+    try:
+        with httpx.Client(transport=transport) as client:
+            with pytest.raises(httpx.ConnectError):
+                client.post("https://api.example/v1/chat/completions", content=b"{}")
+    finally:
+        writer.close()
+
+    text = path.read_text(encoding="utf-8")
+    assert "--- response error " in text
+    assert "ConnectError" in text
