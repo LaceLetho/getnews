@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -302,6 +303,19 @@ def reset_llm_request_log_writer_for_tests() -> None:
         _writer = None
 
 
+def http_stack_for(client_cls: type) -> Any:
+    """Return the httpx or httpx2 module that implements this client class.
+
+    OpenAI 2.x speaks httpx. OpenAI 3.x speaks httpx2. A transport from the
+    other stack rejects the request stream before any bytes leave the process.
+    """
+    for cls in getattr(client_cls, "__mro__", (client_cls,)):
+        root = cls.__module__.split(".", 1)[0]
+        if root in {"httpx", "httpx2"} and root in sys.modules:
+            return sys.modules[root]
+    return httpx
+
+
 def build_logged_openai_client(
     *,
     api_key: str,
@@ -315,8 +329,9 @@ def build_logged_openai_client(
     """
     from openai import DefaultHttpxClient, OpenAI
 
+    stack = http_stack_for(DefaultHttpxClient)
     http_client = DefaultHttpxClient(
-        transport=LoggingTransport(httpx.HTTPTransport(), get_llm_request_log_writer()),
+        transport=LoggingTransport(stack.HTTPTransport(), get_llm_request_log_writer()),
     )
     kwargs: dict[str, Any] = {"api_key": api_key, "http_client": http_client}
     if base_url:

@@ -198,9 +198,39 @@ def test_logged_openai_client_uses_default_timeout_and_logging_transport(
         http_client = client._client
         assert http_client.timeout.connect == 5.0
         assert type(http_client._transport).__name__ == "LoggingTransport"
+        wrapped = http_client._transport._wrapped
+        wrapped_stack = type(wrapped).__module__.split(".", 1)[0]
+        client_stack = next(
+            cls.__module__.split(".", 1)[0]
+            for cls in type(http_client).__mro__
+            if cls.__module__.split(".", 1)[0] in {"httpx", "httpx2"}
+        )
+        assert wrapped_stack == client_stack
     finally:
         client.close()
         reset_llm_request_log_writer_for_tests()
+
+
+def test_http_stack_for_follows_the_client_mro(monkeypatch: pytest.MonkeyPatch):
+    import sys
+    import types
+
+    fake = types.ModuleType("httpx2")
+
+    class HTTPTransport:
+        pass
+
+    fake.HTTPTransport = HTTPTransport
+    monkeypatch.setitem(sys.modules, "httpx2", fake)
+
+    class Client:
+        pass
+
+    Client.__module__ = "httpx2._client"
+
+    from crypto_news_analyzer.utils.llm_request_log import http_stack_for
+
+    assert http_stack_for(Client) is fake
 
 
 def test_openai_construction_sites_use_the_logged_client():
