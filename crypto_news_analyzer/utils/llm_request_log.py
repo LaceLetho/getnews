@@ -7,7 +7,12 @@ credential JSON fields are replaced before the text is stored.
 from __future__ import annotations
 
 import json
+import logging
+import os
+import re
 from datetime import datetime, timezone
+from logging.handlers import TimedRotatingFileHandler
+from pathlib import Path
 from typing import Any, Mapping, Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -119,3 +124,87 @@ def format_exchange(
         lines.append(response_body if response_body is not None else "(empty)")
     lines.append("")
     return "\n".join(lines)
+
+
+LOG_FILENAME = "llm-requests.log"
+TAIL_BYTES = 1_048_576
+BACKUP_COUNT = 6
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def default_log_path() -> Path:
+    override = os.environ.get("LLM_REQUEST_LOG_PATH", "").strip()
+    if override:
+        return Path(override)
+    return Path("./logs") / LOG_FILENAME
+
+
+class LlmRequestLogWriter:
+    """Append-only daily log. The logger does not propagate to the root logger."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._logger = logging.getLogger(f"crypto_news_analyzer.llm_request_file.{id(self)}")
+        self._logger.setLevel(logging.INFO)
+        self._logger.propagate = False
+        handler = TimedRotatingFileHandler(
+            path,
+            when="midnight",
+            interval=1,
+            backupCount=BACKUP_COUNT,
+            utc=True,
+            encoding="utf-8",
+        )
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        self._logger.addHandler(handler)
+        self.handler = handler
+
+    def write(self, record: str) -> None:
+        # Bodies can contain "%" characters. Pass the text as an argument.
+        self._logger.info("%s", record.rstrip("\n"))
+
+    def close(self) -> None:
+        self._logger.removeHandler(self.handler)
+        self.handler.close()
+
+
+def list_dates(directory: Path, today: str) -> list[str]:
+    dates: list[str] = []
+    current = directory / LOG_FILENAME
+    if current.exists():
+        dates.append(today)
+    if directory.exists():
+        prefix = LOG_FILENAME + "."
+        for path in directory.glob(prefix + "*"):
+            suffix = path.name[len(prefix) :]
+            if _DATE_RE.match(suffix):
+                dates.append(suffix)
+    return sorted(set(dates), reverse=True)
+
+
+def log_path_for_date(directory: Path, date: str, today: str) -> Path:
+    current = directory / LOG_FILENAME
+    if date == today:
+        return current
+    return directory / f"{LOG_FILENAME}.{date}"
+
+
+def read_log_tail(path: Path, max_bytes: int = TAIL_BYTES) -> tuple[str, bool]:
+    if not path.exists():
+        return "", False
+    size = path.stat().st_size
+    with path.open("rb") as handle:
+        if size > max_bytes:
+            handle.seek(size - max_bytes)
+            raw = handle.read()
+            truncated = True
+        else:
+            raw = handle.read()
+            truncated = False
+    text = raw.decode("utf-8", errors="replace")
+    if truncated:
+        marker = text.find("\n=====")
+        if marker != -1:
+            text = text[marker + 1 :]
+    return text, truncated
