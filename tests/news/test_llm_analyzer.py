@@ -87,7 +87,6 @@ class TestLLMAnalyzer:
             title=title,
             body=f"{title} 的正文",
             source=source,
-            related_sources=[],
         )
 
     def _make_llm_config(self) -> Dict[str, Any]:

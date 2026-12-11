@@ -1056,11 +1056,7 @@ class LLMAnalyzer:
                         weight_score=50 + (i * 10) % 50,
                         title=item.title,
                         body=f"模拟分析: {item.title[:50]}...",
-                        source=item.url,
-                        related_sources=[
-                            f"https://example.com/related/{i}/1",
-                            f"https://example.com/related/{i}/2",
-                        ],
+                        source=[item.url],
                     )
                 )
 
@@ -1103,8 +1099,7 @@ class LLMAnalyzer:
                 weight_score=75,
                 title=content[:50],
                 body=f"模拟分析: {content[:50]}...",
-                source="https://example.com/mock",
-                related_sources=[],
+                source=["https://example.com/mock"],
             )
 
         if not self.client:

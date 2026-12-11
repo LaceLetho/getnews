@@ -43,7 +43,7 @@ class TestStructuredAnalysisResult:
         assert result.weight_score == 85
         assert result.title == "某巨鲸地址转移10000 ETH到交易所"
         assert result.body == "某巨鲸地址转移10000 ETH到交易所"
-        assert result.source == "https://example.com/news/123"
+        assert result.source == ["https://example.com/news/123"]
 
     def test_weight_score_validation(self):
         """测试weight_score的范围验证"""
@@ -146,7 +146,7 @@ class TestStructuredAnalysisResult:
             body="测试",
             source="https://example.com/news",
         )
-        assert result.source == "https://example.com/news"
+        assert result.source == ["https://example.com/news"]
 
         result = StructuredAnalysisResult(
             time="2024-01-01 12:00",
@@ -156,7 +156,7 @@ class TestStructuredAnalysisResult:
             body="测试",
             source="http://example.com/news",
         )
-        assert result.source == "http://example.com/news"
+        assert result.source == ["http://example.com/news"]
 
         # 无效URL
         with pytest.raises(ValidationError):
@@ -537,8 +537,7 @@ class TestDeepSeekWebSearch:
                     "weight_score": 78,
                     "title": "标题",
                     "body": "正文",
-                    "source": "https://example.com",
-                    "related_sources": ["https://example.com/detail"],
+                    "source": ["https://example.com", "https://example.com/detail"],
                 }
             ]
         }
@@ -617,8 +616,7 @@ class TestKimiIntegration:
                     "weight_score": 78,
                     "title": "标题",
                     "body": "正文",
-                    "source": "https://example.com",
-                    "related_sources": ["https://example.com/detail"],
+                    "source": ["https://example.com", "https://example.com/detail"],
                 }
             ]
         }
@@ -976,8 +974,7 @@ class TestOpenCodeGoIntegration:
                     "weight_score": 78,
                     "title": "标题",
                     "body": "正文",
-                    "source": "https://example.com",
-                    "related_sources": [],
+                    "source": ["https://example.com"],
                 }
             ]
         }
@@ -1023,9 +1020,7 @@ class TestGatedLLMLogging:
         assert "LLM原始响应开始" not in caplog.text
 
     def test_log_parse_error_raw_response_full_when_debug_on(self, caplog):
-        manager = StructuredOutputManager(
-            config={"llm_config": {"enable_debug_logging": True}}
-        )
+        manager = StructuredOutputManager(config={"llm_config": {"enable_debug_logging": True}})
 
         with caplog.at_level("ERROR"):
             manager._log_parse_error_raw_response("bad json here", "ParseTest")
@@ -1035,9 +1030,7 @@ class TestGatedLLMLogging:
         assert "LLM原始响应结束" in caplog.text
 
     def test_log_parse_error_raw_response_none_input(self, caplog):
-        manager = StructuredOutputManager(
-            config={"llm_config": {"enable_debug_logging": True}}
-        )
+        manager = StructuredOutputManager(config={"llm_config": {"enable_debug_logging": True}})
 
         with caplog.at_level("ERROR"):
             manager._log_parse_error_raw_response(None, "NoneTest")
@@ -1045,9 +1038,7 @@ class TestGatedLLMLogging:
         assert "(空)" in caplog.text
 
     def test_force_with_kimi_web_search_uses_log_llm_error_on_json_decode(self):
-        manager = StructuredOutputManager(
-            config={"llm_config": {"enable_debug_logging": False}}
-        )
+        manager = StructuredOutputManager(config={"llm_config": {"enable_debug_logging": False}})
 
         final_payload = "not valid json {{"
         message = SimpleNamespace(
@@ -1061,9 +1052,7 @@ class TestGatedLLMLogging:
             usage=None,
         )
         llm_client = SimpleNamespace(
-            chat=SimpleNamespace(
-                completions=SimpleNamespace(create=Mock(return_value=response))
-            )
+            chat=SimpleNamespace(completions=SimpleNamespace(create=Mock(return_value=response)))
         )
 
         with pytest.raises(ValueError, match="无法解析为有效 JSON"):
@@ -1076,14 +1065,10 @@ class TestGatedLLMLogging:
             )
 
     def test_force_with_native_json_uses_log_llm_error_on_json_decode(self):
-        manager = StructuredOutputManager(
-            config={"llm_config": {"enable_debug_logging": False}}
-        )
+        manager = StructuredOutputManager(config={"llm_config": {"enable_debug_logging": False}})
 
         message = SimpleNamespace(content="not valid json {{")
-        response = SimpleNamespace(
-            choices=[SimpleNamespace(message=message)], usage=None
-        )
+        response = SimpleNamespace(choices=[SimpleNamespace(message=message)], usage=None)
         create_mock = Mock(return_value=response)
         llm_client = SimpleNamespace(
             chat=SimpleNamespace(completions=SimpleNamespace(create=create_mock))
@@ -1100,9 +1085,7 @@ class TestGatedLLMLogging:
             )
 
     def test_force_with_instructor_logs_error_on_exception(self):
-        manager = StructuredOutputManager(
-            config={"llm_config": {"enable_debug_logging": False}}
-        )
+        manager = StructuredOutputManager(config={"llm_config": {"enable_debug_logging": False}})
         llm_client = SimpleNamespace(
             chat=SimpleNamespace(
                 completions=SimpleNamespace(

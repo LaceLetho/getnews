@@ -68,7 +68,6 @@ def test_analyze_by_time_window_respects_requested_window(tmp_path):
             title="标题1",
             body="正文1",
             source="https://example.com/1",
-            related_sources=[],
         ),
         StructuredAnalysisResult(
             time="Thu, 26 Mar 2026 04:00:00 +0000",
@@ -77,7 +76,6 @@ def test_analyze_by_time_window_respects_requested_window(tmp_path):
             title="标题2",
             body="正文2",
             source="https://example.com/2",
-            related_sources=[],
         ),
     ]
 

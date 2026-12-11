@@ -61,8 +61,10 @@ class StructuredAnalysisResult(BaseModel):
                 "weight_score": 85,
                 "title": "某巨鲸地址转移10000 ETH到交易所",
                 "body": "该地址在过去24小时内分批转移，目前交易所钱包余额增加显著，可能预示短期抛压",
-                "source": "https://example.com/news/123",
-                "related_sources": ["https://example.com/related1", "https://example.com/related2"],
+                "source": [
+                    "https://example.com/news/123",
+                    "https://example.com/related1",
+                ],
             }
         }
     }
@@ -72,8 +74,7 @@ class StructuredAnalysisResult(BaseModel):
     weight_score: int = Field(..., ge=0, le=100, description="Importance score")
     title: str = Field(..., min_length=1, description="Chinese title")
     body: str = Field(..., min_length=1, description="Chinese body content")
-    source: str = Field(..., description="Original URL")
-    related_sources: List[str] = Field(default_factory=list, description="Related URLs")
+    source: List[str] = Field(..., description="Original URLs for this result")
 
     @model_validator(mode="before")
     @classmethod
@@ -91,6 +92,20 @@ class StructuredAnalysisResult(BaseModel):
                 normalized["title"] = summary
             if not str(normalized.get("body", "")).strip():
                 normalized["body"] = summary
+
+        source = normalized.get("source")
+        related = normalized.pop("related_sources", None)
+        urls: List[Any] = []
+        if isinstance(source, list):
+            urls.extend(source)
+        elif source is not None:
+            urls.append(source)
+        if isinstance(related, list):
+            urls.extend(related)
+        elif isinstance(related, str) and related.strip():
+            urls.append(related)
+        if urls:
+            normalized["source"] = urls
 
         return normalized
 
@@ -128,30 +143,20 @@ class StructuredAnalysisResult(BaseModel):
 
     @field_validator("source")
     @classmethod
-    def validate_source(cls, v: str) -> str:
-        """验证来源URL"""
-        if not v or not v.strip():
+    def validate_source(cls, value: List[str]) -> List[str]:
+        """验证来源 URL 列表。"""
+        if not value:
             raise ValueError("来源URL不能为空")
-        # 基本URL格式验证
-        v = v.strip()
-        if not (v.startswith("http://") or v.startswith("https://")):
-            raise ValueError(f"来源必须是有效的URL: {v}")
-        return v
 
-    @field_validator("related_sources")
-    @classmethod
-    def validate_related_sources(cls, v: List[str]) -> List[str]:
-        """验证相关信息源列表"""
-        if v is None:
-            return []
-
-        validated = []
-        for url in v:
-            if url and url.strip():
-                url = url.strip()
-                if url.startswith("http://") or url.startswith("https://"):
-                    validated.append(url)
-
+        validated: List[str] = []
+        for url in value:
+            if not isinstance(url, str) or not url.strip():
+                raise ValueError("来源必须是有效的URL")
+            url = url.strip()
+            if not (url.startswith("http://") or url.startswith("https://")):
+                raise ValueError(f"来源必须是有效的URL: {url}")
+            if url not in validated:
+                validated.append(url)
         return validated
 
     @property
@@ -191,36 +196,56 @@ def coerce_source_ref(value: Any) -> Union[int, str]:
     raise ValueError("来源编号必须是消息编号或 URL")
 
 
-class MessageSourceRef:
-    """模型输出里的来源。JSON Schema 只声明整数编号，运行时仍接受字符串。"""
+def coerce_source_list(value: Any) -> List[Union[int, str]]:
+    """把 source 收成消息编号列表。单个编号也会包成一项。"""
+    if isinstance(value, list):
+        items = value
+    elif isinstance(value, (int, str)) and not isinstance(value, bool):
+        items = [value]
+    else:
+        raise ValueError("source必须是消息编号列表")
+
+    coerced: List[Union[int, str]] = []
+    for item in items:
+        try:
+            coerced.append(coerce_source_ref(item))
+        except ValueError:
+            continue
+    return coerced
+
+
+class MessageSourceList:
+    """模型输出的 source。JSON Schema 是整数编号数组。"""
 
     @classmethod
     def __get_pydantic_core_schema__(cls, source_type: Any, handler: Any) -> Any:
         from pydantic_core import core_schema
 
+        item_schema = core_schema.union_schema([core_schema.int_schema(), core_schema.str_schema()])
         return core_schema.no_info_before_validator_function(
-            coerce_source_ref,
-            core_schema.union_schema([core_schema.int_schema(), core_schema.str_schema()]),
+            coerce_source_list,
+            core_schema.list_schema(item_schema),
         )
 
     @classmethod
     def __get_pydantic_json_schema__(cls, schema: Any, handler: Any) -> Dict[str, Any]:
-        return {"type": "integer", "minimum": 1, "description": "1-based message number"}
+        return {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "integer", "minimum": 1},
+            "description": "1-based message numbers for this result",
+        }
 
 
 class IndexedAnalysisResult(BaseModel):
-    """批量分析时模型返回的结果。来源是消息编号，还不是 URL。"""
+    """批量分析时模型返回的结果。source 是消息编号列表，还不是 URL。"""
 
     time: str = Field(..., description="RFC 2822 timestamp")
     category: str = Field(..., description="Event category")
     weight_score: int = Field(..., ge=0, le=100, description="Importance score")
     title: str = Field(..., min_length=1, description="Chinese title")
     body: str = Field(..., min_length=1, description="Chinese body content")
-    source: MessageSourceRef = Field(..., description="Primary message number")
-    related_sources: List[MessageSourceRef] = Field(
-        default_factory=list,
-        description="Other input message numbers merged into this result",
-    )
+    source: MessageSourceList = Field(..., description="Message numbers for this result")
 
     @model_validator(mode="before")
     @classmethod
@@ -239,6 +264,20 @@ class IndexedAnalysisResult(BaseModel):
             if not str(normalized.get("body", "")).strip():
                 normalized["body"] = summary
 
+        source = normalized.get("source")
+        related = normalized.pop("related_sources", None)
+        refs: List[Any] = []
+        if isinstance(source, list):
+            refs.extend(source)
+        elif source is not None:
+            refs.append(source)
+        if isinstance(related, list):
+            refs.extend(related)
+        elif related is not None:
+            refs.append(related)
+        if refs:
+            normalized["source"] = refs
+
         return normalized
 
     @field_validator("time", "category", "title", "body")
@@ -247,22 +286,6 @@ class IndexedAnalysisResult(BaseModel):
         if not isinstance(value, str) or not value.strip():
             raise ValueError("字段不能为空")
         return value.strip()
-
-    @field_validator("related_sources", mode="before")
-    @classmethod
-    def coerce_related_sources(cls, value: Any) -> List[Union[int, str]]:
-        if value is None:
-            return []
-        if not isinstance(value, list):
-            raise ValueError("related_sources必须是列表")
-
-        coerced: List[Union[int, str]] = []
-        for item in value:
-            try:
-                coerced.append(coerce_source_ref(item))
-            except ValueError:
-                continue
-        return coerced
 
 
 class IndexedBatchAnalysisResult(BaseModel):
@@ -292,21 +315,20 @@ def resolve_indexed_analysis_results(
     resolved: List[StructuredAnalysisResult] = []
 
     for result in results:
-        source_url = _resolve_source_ref(result.source, url_by_number, known_urls)
-        if source_url is None:
+        resolved_urls: List[str] = []
+        for ref in _collect_source_refs(result):
+            resolved_url = _resolve_source_ref(ref, url_by_number, known_urls)
+            if resolved_url is None or resolved_url in resolved_urls:
+                continue
+            resolved_urls.append(resolved_url)
+
+        if not resolved_urls:
             logger.warning(
                 "丢弃无法回填来源的分析结果: source=%s title=%s",
                 result.source,
                 result.title,
             )
             continue
-
-        related_urls: List[str] = []
-        for ref in result.related_sources:
-            related_url = _resolve_source_ref(ref, url_by_number, known_urls)
-            if related_url is None or related_url == source_url or related_url in related_urls:
-                continue
-            related_urls.append(related_url)
 
         resolved.append(
             StructuredAnalysisResult(
@@ -315,12 +337,22 @@ def resolve_indexed_analysis_results(
                 weight_score=result.weight_score,
                 title=result.title,
                 body=result.body,
-                source=source_url,
-                related_sources=related_urls,
+                source=resolved_urls,
             )
         )
 
     return resolved
+
+
+def _collect_source_refs(result: Any) -> List[Any]:
+    source = getattr(result, "source", None)
+    refs: List[Any] = []
+    if isinstance(source, list):
+        refs.extend(source)
+    elif source is not None:
+        refs.append(source)
+
+    return refs
 
 
 def _resolve_source_ref(
@@ -349,12 +381,17 @@ def _payload_uses_source_indexes(payload: Dict[str, Any]) -> bool:
     for item in payload.get("results") or []:
         if not isinstance(item, dict):
             continue
-        if _value_is_source_index(item.get("source")):
-            return True
-        related = item.get("related_sources") or []
-        if isinstance(related, list) and any(_value_is_source_index(ref) for ref in related):
+        if _contains_source_index(item.get("source")) or _contains_source_index(
+            item.get("related_sources")
+        ):
             return True
     return False
+
+
+def _contains_source_index(value: Any) -> bool:
+    if isinstance(value, list):
+        return any(_value_is_source_index(item) for item in value)
+    return _value_is_source_index(value)
 
 
 AnalysisModelResponse = Union[
@@ -1266,8 +1303,7 @@ class StructuredOutputManager:
             "weight_score": 0-100 (整数),
             "title": "标题",
             "body": "正文",
-            "source": 1,
-            "related_sources": []
+            "source": [1]
         }
     ]
 }
@@ -1283,8 +1319,7 @@ class StructuredOutputManager:
     "weight_score": 0-100 (整数),
     "title": "标题",
     "body": "正文",
-    "source": 1,
-    "related_sources": []
+    "source": "原始 URL"
 }
 """
 
@@ -1394,23 +1429,18 @@ class StructuredOutputManager:
                 errors.append("body不能为空")
 
         if "source" in result:
-            if not isinstance(result["source"], str):
-                errors.append("source字段必须是字符串")
-            elif not (
-                result["source"].startswith("http://") or result["source"].startswith("https://")
-            ):
+            source_values = result["source"]
+            if isinstance(source_values, str):
+                source_values = [source_values]
+            if not isinstance(source_values, list) or not source_values:
                 errors.append("source必须是有效的URL")
-
-        # 验证可选的related_sources字段
-        if "related_sources" in result:
-            if not isinstance(result["related_sources"], list):
-                errors.append("related_sources字段必须是列表")
             else:
-                for i, url in enumerate(result["related_sources"]):
-                    if not isinstance(url, str):
-                        errors.append(f"related_sources[{i}]必须是字符串")
-                    elif not (url.startswith("http://") or url.startswith("https://")):
-                        errors.append(f"related_sources[{i}]必须是有效的URL")
+                for url in source_values:
+                    if not isinstance(url, str) or not (
+                        url.startswith("http://") or url.startswith("https://")
+                    ):
+                        errors.append("source必须是有效的URL")
+                        break
 
         return errors
 
@@ -1806,10 +1836,9 @@ class StructuredOutputManager:
             "weight_score": 85,
             "title": "某巨鲸地址转移10000 ETH到交易所",
             "body": "该地址在过去24小时内分批转移，目前交易所钱包余额增加显著，可能预示短期抛压",
-            "source": "https://example.com/news/123",
-            "related_sources": [
+            "source": [
+                "https://example.com/news/123",
                 "https://etherscan.io/tx/0x123",
-                "https://twitter.com/whale_alert/status/123",
             ],
         }
 
@@ -1823,10 +1852,9 @@ class StructuredOutputManager:
                         "weight_score": 95,
                         "title": "SEC批准现货比特币ETF",
                         "body": "这是自2013年以来首次批准，标志着加密货币监管的重大转折点，预计将带来大量机构资金流入",
-                        "source": "https://example.com/news/456",
-                        "related_sources": [
+                        "source": [
+                            "https://example.com/news/456",
                             "https://sec.gov/announcement/456",
-                            "https://twitter.com/sec/status/456",
                         ],
                     },
                 ]

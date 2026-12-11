@@ -706,7 +706,6 @@ class TestBatchAnalysisAndDeduplication:
             title=title,
             body=f"{title} 的正文",
             source=source,
-            related_sources=[]
         )
     
     def test_batch_analysis_mock_mode(self, mock_content_items):

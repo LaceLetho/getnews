@@ -24,7 +24,7 @@ URLS = [
 ]
 
 
-def _indexed_result(source, related_sources=None, title="标题") -> IndexedAnalysisResult:
+def _indexed_result(source, title="标题") -> IndexedAnalysisResult:
     return IndexedAnalysisResult(
         time="Mon, 01 Jan 2024 12:00:00 +0000",
         category="Whale",
@@ -32,44 +32,49 @@ def _indexed_result(source, related_sources=None, title="标题") -> IndexedAnal
         title=title,
         body="正文",
         source=source,
-        related_sources=related_sources or [],
     )
 
 
-def test_source_schema_exposed_to_model_is_message_number():
+def test_source_schema_exposed_to_model_is_message_number_list():
     schema = IndexedAnalysisResult.model_json_schema()
+    source_schema = schema["properties"]["source"]
 
-    assert schema["properties"]["source"]["type"] == "integer"
-    assert schema["properties"]["related_sources"]["items"]["type"] == "integer"
+    assert source_schema["type"] == "array"
+    assert source_schema["items"]["type"] == "integer"
+    assert "related_sources" not in schema["properties"]
 
 
 def test_resolve_message_numbers_to_input_urls():
     resolved = resolve_indexed_analysis_results(
-        [_indexed_result(source=1, related_sources=[3, 1, 3, 9])],
+        [_indexed_result(source=[1, 3, 1, 3, 9])],
         URLS,
     )
 
     assert len(resolved) == 1
-    assert resolved[0].source == "https://example.com/news/1"
-    assert resolved[0].related_sources == ["https://example.com/news/3"]
+    assert resolved[0].source == [
+        "https://example.com/news/1",
+        "https://example.com/news/3",
+    ]
 
 
 def test_numeric_string_is_treated_as_message_number():
     resolved = resolve_indexed_analysis_results(
-        [_indexed_result(source="2", related_sources=["1"])],
+        [_indexed_result(source=["2", "1"])],
         URLS,
     )
 
-    assert resolved[0].source == "https://example.com/news/2"
-    assert resolved[0].related_sources == ["https://example.com/news/1"]
+    assert resolved[0].source == [
+        "https://example.com/news/2",
+        "https://example.com/news/1",
+    ]
 
 
 def test_exact_input_url_is_kept_and_search_url_is_dropped():
     resolved = resolve_indexed_analysis_results(
         [
             _indexed_result(
-                source="https://example.com/news/2",
-                related_sources=[
+                source=[
+                    "https://example.com/news/2",
                     "https://example.com/news/1",
                     "https://search.example/new-article",
                 ],
@@ -79,22 +84,24 @@ def test_exact_input_url_is_kept_and_search_url_is_dropped():
     )
 
     assert len(resolved) == 1
-    assert resolved[0].source == "https://example.com/news/2"
-    assert resolved[0].related_sources == ["https://example.com/news/1"]
+    assert resolved[0].source == [
+        "https://example.com/news/2",
+        "https://example.com/news/1",
+    ]
 
 
 def test_unresolved_source_drops_the_result():
     resolved = resolve_indexed_analysis_results(
         [
-            _indexed_result(source=9, title="坏编号"),
-            _indexed_result(source="https://search.example/only-search", title="检索链接"),
-            _indexed_result(source=3, title="保留"),
+            _indexed_result(source=[9], title="坏编号"),
+            _indexed_result(source=["https://search.example/only-search"], title="检索链接"),
+            _indexed_result(source=[3], title="保留"),
         ],
         URLS,
     )
 
     assert [item.title for item in resolved] == ["保留"]
-    assert resolved[0].source == "https://example.com/news/3"
+    assert resolved[0].source == ["https://example.com/news/3"]
 
 
 def test_integer_payload_parses_as_indexed_batch_and_url_payload_stays_resolved():
@@ -109,8 +116,7 @@ def test_integer_payload_parses_as_indexed_batch_and_url_payload_stays_resolved(
                         "weight_score": 80,
                         "title": "标题",
                         "body": "正文",
-                        "source": 1,
-                        "related_sources": [2],
+                        "source": [1, 2],
                     }
                 ]
             }
@@ -128,7 +134,6 @@ def test_integer_payload_parses_as_indexed_batch_and_url_payload_stays_resolved(
                         "title": "标题",
                         "body": "正文",
                         "source": "https://example.com/news/1",
-                        "related_sources": [],
                     }
                 ]
             }
@@ -137,8 +142,8 @@ def test_integer_payload_parses_as_indexed_batch_and_url_payload_stays_resolved(
     )
 
     assert isinstance(indexed, IndexedBatchAnalysisResult)
-    assert indexed.results[0].source == 1
-    assert resolved.results[0].source == "https://example.com/news/1"
+    assert indexed.results[0].source == [1, 2]
+    assert resolved.results[0].source == ["https://example.com/news/1"]
 
 
 def test_batch_analysis_resolves_indexes_against_the_current_batch():
@@ -159,9 +164,7 @@ def test_batch_analysis_resolves_indexes_against_the_current_batch():
         for index, url in enumerate(URLS, start=1)
     ]
     analyzer.structured_output_manager.force_structured_response = Mock(
-        return_value=IndexedBatchAnalysisResult(
-            results=[_indexed_result(source=2, related_sources=[1, 99])]
-        )
+        return_value=IndexedBatchAnalysisResult(results=[_indexed_result(source=[2, 1, 99])])
     )
 
     results = analyzer._analyze_batch_with_structured_output(
@@ -178,8 +181,10 @@ def test_batch_analysis_resolves_indexes_against_the_current_batch():
     )
 
     assert len(results) == 1
-    assert results[0].source == "https://example.com/news/2"
-    assert results[0].related_sources == ["https://example.com/news/1"]
+    assert results[0].source == [
+        "https://example.com/news/2",
+        "https://example.com/news/1",
+    ]
 
 
 def test_full_urls_from_the_model_keep_only_exact_input_matches():
@@ -208,8 +213,8 @@ def test_full_urls_from_the_model_keep_only_exact_input_matches():
                     weight_score=80,
                     title="保留原文",
                     body="正文",
-                    source="https://example.com/news/1",
-                    related_sources=[
+                    source=[
+                        "https://example.com/news/1",
                         "https://example.com/news/3",
                         "https://search.example/new-article",
                     ],
@@ -220,8 +225,7 @@ def test_full_urls_from_the_model_keep_only_exact_input_matches():
                     weight_score=80,
                     title="只有检索链接",
                     body="正文",
-                    source="https://search.example/only-search",
-                    related_sources=[],
+                    source=["https://search.example/only-search"],
                 ),
             ]
         )
@@ -241,8 +245,10 @@ def test_full_urls_from_the_model_keep_only_exact_input_matches():
     )
 
     assert [item.title for item in results] == ["保留原文"]
-    assert results[0].source == "https://example.com/news/1"
-    assert results[0].related_sources == ["https://example.com/news/3"]
+    assert results[0].source == [
+        "https://example.com/news/1",
+        "https://example.com/news/3",
+    ]
 
 
 def test_grok_web_search_schema_uses_message_numbers():

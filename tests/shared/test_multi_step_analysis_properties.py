@@ -349,11 +349,12 @@ class TestStructuredOutputConsistency:
         assert isinstance(result.category, str), "category应该是字符串"
         assert isinstance(result.weight_score, int), "weight_score应该是整数"
         assert isinstance(result.summary, str), "summary应该是字符串"
-        assert isinstance(result.source, str), "source应该是字符串"
+        assert isinstance(result.source, list), "source应该是URL列表"
+        assert result.source, "source不能为空"
         
         # 验证：字段值有效
         assert 0 <= result.weight_score <= 100, "weight_score应该在0-100之间"
-        assert result.source.startswith('http'), "source应该是有效的URL"
+        assert all(url.startswith("http") for url in result.source), "source应该是有效的URL"
     
     @given(results=st.lists(valid_structured_result(), min_size=0, max_size=20))
     @settings(max_examples=50, deadline=None)
@@ -623,7 +624,7 @@ class TestBatchAnalysisCompleteness:
         for result in results:
             # 在模拟模式下，source可能是输入的URL
             # 这里只验证结果是有效的
-            assert result.source.startswith('http'), "source应该是有效的URL"
+            assert all(url.startswith("http") for url in result.source), "source应该是有效的URL"
 
 
 if __name__ == "__main__":

@@ -6,13 +6,14 @@ Telegram格式化器
 
 import re
 import logging
-from typing import List, Optional
+from typing import List, Optional, Union
 from dataclasses import dataclass
 
 
 @dataclass
 class FormattingConfig:
     """格式化配置"""
+
     max_message_length: int = 4096
     preserve_formatting: bool = True
     optimize_for_mobile: bool = True
@@ -41,10 +42,29 @@ class TelegramFormatter:
         self.logger = logging.getLogger(__name__)
 
         # Telegram Markdown V2特殊字符（需要转义）
-        self.special_chars = ['_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+', '-', '=', '|', '{', '}', '.', '!']
+        self.special_chars = [
+            "_",
+            "*",
+            "[",
+            "]",
+            "(",
+            ")",
+            "~",
+            "`",
+            ">",
+            "#",
+            "+",
+            "-",
+            "=",
+            "|",
+            "{",
+            "}",
+            ".",
+            "!",
+        ]
 
         # Telegram MarkdownV1特殊字符（更简单的转义规则）
-        self.markdown_v1_special_chars = ['_', '*', '[', ']', '`']
+        self.markdown_v1_special_chars = ["_", "*", "[", "]", "`"]
 
     def format_header(self, title: str, level: int = 1) -> str:
         """格式化标题
@@ -121,7 +141,7 @@ class TelegramFormatter:
         escaped_text = self.escape_special_characters(text)
         return f"[{escaped_text}]({url})"
 
-    def extract_brand_name(self, url: str, fallback: str = '来源') -> str:
+    def extract_brand_name(self, url: str, fallback: str = "来源") -> str:
         """从URL中提取品牌名称
 
         Args:
@@ -138,14 +158,14 @@ class TelegramFormatter:
             domain = parsed_url.netloc or fallback
 
             # 特殊处理X/Twitter URL，提取账户名
-            if 'x.com' in domain or 'twitter.com' in domain:
-                path_parts = [p for p in parsed_url.path.split('/') if p and p != 'status']
+            if "x.com" in domain or "twitter.com" in domain:
+                path_parts = [p for p in parsed_url.path.split("/") if p and p != "status"]
                 if path_parts:
                     # 第一个非status路径部分是账户名
                     username = path_parts[0]
                     return f"@{self.escape_special_characters(username)}"
 
-            parts = domain.split('.')
+            parts = domain.split(".")
             if len(parts) == 2:
                 return parts[0]
             elif len(parts) > 2:
@@ -190,9 +210,9 @@ class TelegramFormatter:
         # 对于普通文本，不需要转义下划线和星号，因为它们只在成对时才会触发格式化
         # 只需要转义方括号和反引号，因为它们会影响链接和代码格式
         # 简单替换即可，不需要复杂的正则
-        text = text.replace('[', '\\[')
-        text = text.replace(']', '\\]')
-        text = text.replace('`', '\\`')
+        text = text.replace("[", "\\[")
+        text = text.replace("]", "\\]")
+        text = text.replace("`", "\\`")
 
         return text
 
@@ -212,23 +232,23 @@ class TelegramFormatter:
             return text
 
         # 限制连续换行（最多2个）
-        text = re.sub(r'\n{3,}', '\n\n', text)
+        text = re.sub(r"\n{3,}", "\n\n", text)
 
         # 移除行尾空格
-        text = re.sub(r' +\n', '\n', text)
+        text = re.sub(r" +\n", "\n", text)
 
         # 移除行首空格（除了列表缩进）
-        lines = text.split('\n')
+        lines = text.split("\n")
         optimized_lines = []
         for line in lines:
-            if line.strip().startswith('•'):
+            if line.strip().startswith("•"):
                 # 保留列表项的缩进
                 optimized_lines.append(line)
             else:
                 # 移除其他行的前导空格
                 optimized_lines.append(line.lstrip())
 
-        return '\n'.join(optimized_lines)
+        return "\n".join(optimized_lines)
 
     def validate_telegram_format(self, text: str) -> bool:
         """验证Telegram格式正确性
@@ -241,38 +261,38 @@ class TelegramFormatter:
         """
         try:
             # 检查括号匹配
-            if text.count('[') != text.count(']'):
+            if text.count("[") != text.count("]"):
                 self.logger.warning("方括号不匹配")
                 return False
 
-            if text.count('(') != text.count(')'):
+            if text.count("(") != text.count(")"):
                 self.logger.warning("圆括号不匹配")
                 return False
 
             # 检查格式标记匹配
             # 需要排除URL中的特殊字符（URL在圆括号内，跟在方括号后面）
             # 先移除所有 [text](url) 格式的链接，然后再检查格式标记
-            text_without_links = re.sub(r'\[([^\]]+)\]\(([^\)]+)\)', r'\1', text)
+            text_without_links = re.sub(r"\[([^\]]+)\]\(([^\)]+)\)", r"\1", text)
 
             # 统计未转义的*和_（需要排除已经被转义的情况）
-            unescaped_asterisks = len(re.findall(r'(?<!\\)\*', text_without_links))
+            unescaped_asterisks = len(re.findall(r"(?<!\\)\*", text_without_links))
 
             # 对于下划线，需要排除@username中的下划线（如@whale_alert）
             # 先移除所有@username格式的文本，然后再统计下划线
-            text_without_usernames = re.sub(r'@\w+', '', text_without_links)
-            unescaped_underscores = len(re.findall(r'(?<!\\)_', text_without_usernames))
+            text_without_usernames = re.sub(r"@\w+", "", text_without_links)
+            unescaped_underscores = len(re.findall(r"(?<!\\)_", text_without_usernames))
 
             if unescaped_asterisks % 2 != 0:
                 self.logger.warning(f"粗体标记不匹配: 发现{unescaped_asterisks}个未转义的*")
                 # 输出未转义的*位置用于调试
-                positions = [m.start() for m in re.finditer(r'(?<!\\)\*', text_without_links)]
+                positions = [m.start() for m in re.finditer(r"(?<!\\)\*", text_without_links)]
                 self.logger.warn(f"未转义*的位置: {positions[:10]}")  # 只显示前10个
                 return False
 
             if unescaped_underscores % 2 != 0:
                 self.logger.warning(f"斜体标记不匹配: 发现{unescaped_underscores}个未转义的_")
                 # 输出未转义的_位置和上下文用于调试
-                matches = list(re.finditer(r'(?<!\\)_', text_without_links))
+                matches = list(re.finditer(r"(?<!\\)_", text_without_links))
                 for i, m in enumerate(matches[:5]):  # 只显示前5个
                     start = max(0, m.start() - 20)
                     end = min(len(text_without_links), m.end() + 20)
@@ -306,11 +326,11 @@ class TelegramFormatter:
 
         parts = []
         current_part = ""
-        lines = message.split('\n')
+        lines = message.split("\n")
 
         for line in lines:
             # 检查添加这一行是否会超出长度限制
-            test_part = current_part + '\n' + line if current_part else line
+            test_part = current_part + "\n" + line if current_part else line
 
             if len(test_part) <= max_len:
                 current_part = test_part
@@ -354,22 +374,22 @@ class TelegramFormatter:
             preserved_part = part
 
             # 检查粗体标记
-            asterisk_count = len(re.findall(r'(?<!\\)\*', part))
+            asterisk_count = len(re.findall(r"(?<!\\)\*", part))
             if asterisk_count % 2 != 0:
                 # 有未闭合的粗体标记，在末尾添加闭合标记
-                preserved_part += '*'
+                preserved_part += "*"
                 # 在下一部分开头添加开启标记
                 if i + 1 < len(parts):
-                    parts[i + 1] = '*' + parts[i + 1]
+                    parts[i + 1] = "*" + parts[i + 1]
 
             # 检查斜体标记
-            underscore_count = len(re.findall(r'(?<!\\)_', part))
+            underscore_count = len(re.findall(r"(?<!\\)_", part))
             if underscore_count % 2 != 0:
                 # 有未闭合的斜体标记，在末尾添加闭合标记
-                preserved_part += '_'
+                preserved_part += "_"
                 # 在下一部分开头添加开启标记
                 if i + 1 < len(parts):
-                    parts[i + 1] = '_' + parts[i + 1]
+                    parts[i + 1] = "_" + parts[i + 1]
 
             preserved_parts.append(preserved_part)
 
@@ -395,7 +415,7 @@ class TelegramFormatter:
 
             # 寻找最近的空格或标点符号
             for i in range(safe_length - 1, safe_length // 2, -1):
-                if line[i] in ' .,;!?，。；！？\n':
+                if line[i] in " .,;!?，。；！？\n":
                     split_pos = i + 1
                     break
 
@@ -456,16 +476,14 @@ class TelegramFormatter:
         weight_score: int,
         title: str,
         body: str,
-        source_url: str,
-        related_sources: Optional[List[str]] = None,
+        source_url: Union[str, List[str]],
     ) -> str:
         """格式化单条消息项
 
         根据需求7.6和7.7实现消息格式化：
-        - 包含大模型返回的所有字段（time、category、weight_score、title、body、source、related_sources）
-        - 将source字段格式化为Telegram超链接形式
-        - 将RFC 2822格式时间转换为东八区显示
-        - 显示所有相关信息源链接
+        - 包含大模型返回的所有字段（time、category、weight_score、title、body、source）
+        - 将 source 中的每个 URL 格式化为 Telegram 超链接
+        - 将 RFC 2822 格式时间转换为东八区显示
 
         Args:
             time: 时间（RFC 2822格式字符串，如 "Mon, 15 Jan 2024 14:30:00 +0000"）
@@ -473,39 +491,32 @@ class TelegramFormatter:
             weight_score: 重要性评分
             title: 标题
             body: 正文
-            source_url: 来源URL
-            related_sources: 相关信息源链接列表（可选）
+            source_url: 来源 URL，或这条结果的全部来源 URL
 
         Returns:
             格式化后的消息项
         """
         from ..utils.timezone_utils import format_rfc2822_to_utc8_string
 
-        # 将RFC 2822格式时间转换为东八区短格式（HH:MM）
         simplified_time = format_rfc2822_to_utc8_string(time, "%H:%M")
+        source_urls = [source_url] if isinstance(source_url, str) else list(source_url)
+        source_links = [
+            self.format_hyperlink(self.extract_brand_name(url, "来源"), url) for url in source_urls
+        ]
 
-        # 从URL中提取品牌名称
-        source_name = self.extract_brand_name(source_url, '来源')
-
-        # 构建消息项：标题和正文在前，时间、评分、链接在后面一行
-        message = f"*{self.escape_special_characters(title)}*\n{self.escape_special_characters(body)}\n"
-        message += f"{self.escape_special_characters(simplified_time)} | {weight_score} | {self.format_hyperlink(source_name, source_url)}"
-
-        # 如果有相关信息源，添加到消息中
-        if related_sources and len(related_sources) > 0:
-            related_links = []
-            for url in related_sources:
-                brand_name = self.extract_brand_name(url, '链接')
-                if brand_name != '链接':  # 只添加成功提取的链接
-                    related_links.append(self.format_hyperlink(brand_name, url))
-
-            if related_links:
-                message += f" | {' | '.join(related_links)}"
+        message = (
+            f"*{self.escape_special_characters(title)}*\n{self.escape_special_characters(body)}\n"
+        )
+        message += (
+            f"{self.escape_special_characters(simplified_time)} | {weight_score} | "
+            f"{' | '.join(source_links)}"
+        )
 
         return message
 
-    def format_data_source_status(self, source_name: str, status: str,
-                                  item_count: int, error_message: Optional[str] = None) -> str:
+    def format_data_source_status(
+        self, source_name: str, status: str, item_count: int, error_message: Optional[str] = None
+    ) -> str:
         """格式化数据源状态
 
         Args:
@@ -553,7 +564,7 @@ class TelegramFormatter:
 def create_formatter(
     max_message_length: int = 4096,
     preserve_formatting: bool = True,
-    optimize_for_mobile: bool = True
+    optimize_for_mobile: bool = True,
 ) -> TelegramFormatter:
     """创建Telegram格式化器
 
@@ -568,7 +579,7 @@ def create_formatter(
     config = FormattingConfig(
         max_message_length=max_message_length,
         preserve_formatting=preserve_formatting,
-        optimize_for_mobile=optimize_for_mobile
+        optimize_for_mobile=optimize_for_mobile,
     )
     return TelegramFormatter(config)
 

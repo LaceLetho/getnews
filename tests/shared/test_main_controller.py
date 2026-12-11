@@ -107,7 +107,6 @@ class TestMainController:
             title=f"analysis_title_{item_id}",
             body=f"analysis_body_{item_id}",
             source=f"https://example.com/{item_id}",
-            related_sources=[],
         )
 
     def _seed_cached_title(
@@ -706,7 +705,6 @@ class TestMainController:
                 title=f"Test title {i}",
                 body=f"Test body {i}",
                 source=f"https://example.com/{i}",
-                related_sources=[],
             )
             mock_analysis_results.append(analysis)
 
