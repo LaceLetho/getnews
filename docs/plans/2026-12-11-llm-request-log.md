@@ -8,6 +8,8 @@
 
 **Tech Stack:** Python 3.9+、httpx 0.28、openai 2.17 `DefaultHttpxClient`、FastAPI、Jinja2、pytest。设计见 `docs/plans/2026-12-11-llm-request-log-design.md`。
 
+**执行方式:** 在当前 `dev` 分支上直接改。不要创建 git worktree，不要另开分支。
+
 ---
 
 ### Task 1: 脱敏和一条交换记录的文本
@@ -613,6 +615,7 @@ EOF
 - Modify: `crypto_news_analyzer/semantic_search/service.py` (`_build_client`, around line 1045)
 - Modify: `crypto_news_analyzer/semantic_search/embedding_service.py` (around line 46)
 - Modify: `tests/shared/test_llm_request_log.py`
+- Modify: `tests/news/test_llm_analyzer.py` (两处现有测试仍在监视 `OpenAI` 构造函数)
 
 **Step 1: Write the failing test**
 
@@ -764,6 +767,25 @@ from ..utils.llm_request_log import build_logged_openai_client
 
 The source test forbids `OpenAI(`. Leave `from openai import OpenAI` and `OpenAI is None` as they are. `build_logged_openai_client` is the only place that may call `OpenAI(`.
 
+`tests/news/test_llm_analyzer.py` 里有两处测试用 `@patch` 把 `crypto_news_analyzer.analyzers.llm_analyzer.OpenAI` 换成假对象，并检查这个假对象被怎样调用、返回值有没有被当成客户端。`_build_client` 改走工厂之后，这两处会失败，因为 `OpenAI()` 已经不在 `llm_analyzer.py` 里。把 patch 目标改成 `crypto_news_analyzer.analyzers.llm_analyzer.build_logged_openai_client`，参数名改成 `mock_client_factory`。
+
+`test_opencode_go_initialization_uses_generic_openai_client_flow` 改为：
+
+```python
+mock_client_factory.assert_called_once_with(
+    api_key="test-opencode-key",
+    base_url="https://opencode.ai/zen/go/v1",
+    default_headers={"User-Agent": "opencode-go-client/1.0"},
+)
+assert analyzer.client is mock_client_factory.return_value
+```
+
+保留后面的 `_provider` 断言。`_build_client` 仍把 `_provider` 写在工厂返回的对象上。
+
+`test_kimi_content_filter_fallback_uses_configured_grok_with_search` 里，把 `mock_openai_cls.return_value` 改成 `mock_client_factory.return_value`。这条测试不检查构造参数，只检查备用调用拿到的是工厂返回的那个对象。
+
+同文件里 `test_kimi_content_filter_fallback_grok_failure_raises` 也 patch 了 `OpenAI`，但没有断言它被调用。不用改。初始化时如果真的建了客户端，也不会发网络请求。
+
 **Step 4: Run test to verify it passes**
 
 Run: `uv run pytest tests/shared/test_llm_request_log.py tests/news/test_llm_analyzer.py tests/news/test_embedding_service.py -v`
@@ -773,7 +795,7 @@ Expected: PASS. If an analyzer test constructs a real client, it should not make
 **Step 5: Commit**
 
 ```bash
-git add crypto_news_analyzer/utils/llm_request_log.py crypto_news_analyzer/analyzers/llm_analyzer.py crypto_news_analyzer/analyzers/market_snapshot_service.py crypto_news_analyzer/semantic_search/service.py crypto_news_analyzer/semantic_search/embedding_service.py tests/shared/test_llm_request_log.py
+git add crypto_news_analyzer/utils/llm_request_log.py crypto_news_analyzer/analyzers/llm_analyzer.py crypto_news_analyzer/analyzers/market_snapshot_service.py crypto_news_analyzer/semantic_search/service.py crypto_news_analyzer/semantic_search/embedding_service.py tests/shared/test_llm_request_log.py tests/news/test_llm_analyzer.py
 git commit -m "$(cat <<'EOF'
 feat: log every OpenAI client call from the shared transport
 
@@ -945,6 +967,7 @@ class _LlmLogs:
 def test_llm_logs_page_renders_analysis_payload():
     reader = _LlmLogs()
     client = _client(llm_log_client_factory=lambda: reader)
+    _login(client)
     page = client.get("/llm-logs?date=2026-12-10")
     assert page.status_code == 200
     assert "LLM 日志" in page.text
@@ -958,7 +981,9 @@ def test_llm_logs_page_shows_fetch_error():
     from crypto_news_analyzer.console.llm_logs import AnalysisLlmLogError
 
     reader = _LlmLogs(error=AnalysisLlmLogError("analysis 不可达"))
-    page = _client(llm_log_client_factory=lambda: reader).get("/llm-logs")
+    client = _client(llm_log_client_factory=lambda: reader)
+    _login(client)
+    page = client.get("/llm-logs")
     assert page.status_code == 200
     assert "analysis 不可达" in page.text
     assert "===== raw =====" not in page.text
