@@ -27,6 +27,11 @@ from ..prompt_documents import (
     prompts_directory,
 )
 from .auth import LoginThrottle, passwords_match, session_secret
+from .llm_logs import (
+    AnalysisLlmLogClient,
+    AnalysisLlmLogError,
+    build_analysis_llm_log_client_from_env,
+)
 from .railway_logs import (
     ALLOWED_LOG_WINDOWS,
     ANALYSIS_SERVICE_NAME,
@@ -55,6 +60,7 @@ def create_console_app(
     *,
     storage: Optional[Any] = None,
     log_client_factory: Optional[Callable[[], RailwayLogClient]] = None,
+    llm_log_client_factory: Optional[Callable[[], AnalysisLlmLogClient]] = None,
     prompts_dir: Optional[Path] = None,
 ) -> FastAPI:
     """Build the console app. An empty password refuses startup."""
@@ -67,6 +73,9 @@ def create_console_app(
     app.state.throttle = LoginThrottle()
     app.state.log_client_factory = log_client_factory or (
         lambda: build_railway_log_client_from_env(os.environ)
+    )
+    app.state.llm_log_client_factory = llm_log_client_factory or (
+        lambda: build_analysis_llm_log_client_from_env(os.environ)
     )
     app.state.prompts_dir = Path(prompts_dir) if prompts_dir is not None else prompts_directory()
     templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
@@ -252,6 +261,44 @@ def create_console_app(
                     (INGESTION_SERVICE_NAME, "ingestion"),
                 ],
                 "windows": ALLOWED_LOG_WINDOWS,
+            },
+        )
+
+    @app.get("/llm-logs")
+    async def llm_logs_page(request: Request):
+        selected = str(request.query_params.get("date") or "").strip()
+        payload: dict[str, Any] = {
+            "date": selected,
+            "dates": [],
+            "truncated": False,
+            "content": "",
+        }
+        error = None
+        try:
+            fetched = app.state.llm_log_client_factory().fetch(selected or None)
+            payload = {
+                "date": str(fetched.get("date") or selected),
+                "dates": list(fetched.get("dates") or []),
+                "truncated": bool(fetched.get("truncated")),
+                "content": str(fetched.get("content") or ""),
+            }
+        except AnalysisLlmLogError as exc:
+            error = str(exc)
+        dates = list(payload["dates"])
+        if payload["date"] and payload["date"] not in dates:
+            dates.insert(0, payload["date"])
+        return _render(
+            templates,
+            request,
+            "llm_logs.html",
+            {
+                "title": "LLM 日志",
+                "show_nav": True,
+                "error": error,
+                "date": payload["date"],
+                "dates": dates,
+                "truncated": payload["truncated"],
+                "content": payload["content"],
             },
         )
 

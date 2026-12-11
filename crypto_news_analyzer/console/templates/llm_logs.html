@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>LLM 日志</h1>
+<p class="lede">打开这一页时才会向 analysis 读取原始 LLM 请求和响应，页面不会自动刷新。</p>
+<form method="get" action="/llm-logs" class="filters">
+  <label>
+    日期
+    <select name="date">
+      {% for value in dates %}
+      <option value="{{ value }}" {% if date == value %}selected{% endif %}>{{ value }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit">查看</button>
+</form>
+{% if error %}<p class="banner error">{{ error }}</p>{% endif %}
+{% if truncated %}<p class="banner">只显示了这一天末尾的一段。</p>{% endif %}
+{% if content %}
+<pre class="llm-log">{{ content }}</pre>
+{% elif not error %}
+<p class="empty">这一天没有 LLM 日志。</p>
+{% endif %}
+{% endblock %}

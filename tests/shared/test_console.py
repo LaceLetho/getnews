@@ -76,11 +76,12 @@ def _status(minutes_ago, rss=None, x_results=None, rest=None):
     )
 
 
-def _client(storage=None, log_client_factory=None):
+def _client(storage=None, log_client_factory=None, llm_log_client_factory=None):
     app = create_console_app(
         password="secret",
         storage=storage or _Storage(),
         log_client_factory=log_client_factory or _forbid_logs,
+        llm_log_client_factory=llm_log_client_factory,
     )
     client = TestClient(app)
     return client
@@ -618,3 +619,46 @@ def test_saved_prompt_overrides_the_file_for_analysis(tmp_path: Path):
         unbind_prompt_documents()
         data_manager.close()
         assert load_prompt_text(prompt) == "file copy"
+
+
+class _LlmLogs:
+    def __init__(self, payload=None, error=None):
+        self.payload = payload or {
+            "date": "2026-12-11",
+            "dates": ["2026-12-11"],
+            "truncated": True,
+            "content": "===== raw =====\nhello",
+        }
+        self.error = error
+        self.dates = []
+
+    def fetch(self, date=None):
+        self.dates.append(date)
+        if self.error:
+            raise self.error
+        return self.payload
+
+
+def test_llm_logs_page_renders_analysis_payload():
+    reader = _LlmLogs()
+    client = _client(llm_log_client_factory=lambda: reader)
+    _login(client)
+    page = client.get("/llm-logs?date=2026-12-10")
+    assert page.status_code == 200
+    assert "LLM 日志" in page.text
+    assert "===== raw =====" in page.text
+    assert "只显示了这一天末尾的一段" in page.text
+    assert reader.dates == ["2026-12-10"]
+    assert 'href="/llm-logs"' in client.get("/").text
+
+
+def test_llm_logs_page_shows_fetch_error():
+    from crypto_news_analyzer.console.llm_logs import AnalysisLlmLogError
+
+    reader = _LlmLogs(error=AnalysisLlmLogError("analysis 不可达"))
+    client = _client(llm_log_client_factory=lambda: reader)
+    _login(client)
+    page = client.get("/llm-logs")
+    assert page.status_code == 200
+    assert "analysis 不可达" in page.text
+    assert "===== raw =====" not in page.text
