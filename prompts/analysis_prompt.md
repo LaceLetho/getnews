@@ -102,12 +102,14 @@
       "weight_score": "0-100 的整数；低于 50 的项目不要放入 results",
       "title": "中文标题",
       "body": "中文正文，纯文本",
-      "source": "该条消息的原始 URL",
-      "related_sources": ["原始来源与检索得到的相关链接；没有额外链接则为 []"]
+      "source": 1,
+      "related_sources": []
     }
   ]
 }
 ```
+
+`source` 和 `related_sources` 只填写待分析消息的编号。`--- 消息 1 ---` 对应 `1`。`source` 是这条结果主要对应的那一条消息。`related_sources` 只放合并进同一条结果的其他输入消息编号；没有则为 `[]`。不要输出 URL。用 web_search 或 x_search 检索到的新链接不要写入这两个字段。
 
 无结果时输出：
 

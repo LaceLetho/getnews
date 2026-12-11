@@ -801,10 +801,10 @@ class TestBatchAnalysisAndDeduplication:
         ]
         batch_results = [
             BatchAnalysisResult(results=[
-                self._make_result("第一批最终标题", "https://example.com/final-1"),
+                self._make_result("第一批最终标题", "https://example.com/batch-1"),
             ]),
             BatchAnalysisResult(results=[
-                self._make_result("第二批最终标题", "https://example.com/final-2"),
+                self._make_result("第二批最终标题", "https://example.com/batch-2"),
             ]),
             BatchAnalysisResult(results=[]),
         ]
@@ -852,7 +852,7 @@ class TestBatchAnalysisAndDeduplication:
         ]
         batch_results = [
             BatchAnalysisResult(results=[
-                self._make_result("第一批最终标题", "https://example.com/final-1"),
+                self._make_result("第一批最终标题", "https://example.com/batch-1"),
             ]),
             BatchAnalysisResult(results=[]),
             BatchAnalysisResult(results=[]),

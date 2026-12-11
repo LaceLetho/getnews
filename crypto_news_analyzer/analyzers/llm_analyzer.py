@@ -34,6 +34,8 @@ from .structured_output_manager import (
     StructuredOutputManager,
     StructuredAnalysisResult,
     BatchAnalysisResult,
+    IndexedBatchAnalysisResult,
+    resolve_indexed_analysis_results,
 )
 from ..utils.errors import ContentFilterError
 
@@ -528,16 +530,16 @@ class LLMAnalyzer:
                 # 打印LLM返回的原始数据
                 self._log_llm_response(batch_result, batch_number)
 
-                # 提取结果
-                if isinstance(batch_result, BatchAnalysisResult):
-                    all_results.extend(batch_result.results)
-                    rolling_historical_titles = self._deduplicate_titles_preserving_order(
-                        rolling_historical_titles
-                        + self._extract_result_titles(batch_result.results)
-                    )
-                    self.logger.info(f"批次返回 {len(batch_result.results)} 条结果")
-                else:
+                # 提取结果。消息编号只在当前这批输入里有意义，回填必须用这一批。
+                resolved_results = self._materialize_batch_results(batch_result, batch)
+                if resolved_results is None:
                     self.logger.warning(f"批次返回格式异常: {type(batch_result)}")
+                else:
+                    all_results.extend(resolved_results)
+                    rolling_historical_titles = self._deduplicate_titles_preserving_order(
+                        rolling_historical_titles + self._extract_result_titles(resolved_results)
+                    )
+                    self.logger.info(f"批次返回 {len(resolved_results)} 条结果")
 
             except ContentFilterError as e:
                 self.logger.error(f"Kimi 内容过滤错误: {e}")
@@ -579,18 +581,17 @@ class LLMAnalyzer:
                         # 打印LLM返回的原始数据
                         self._log_llm_response(batch_result, batch_number)
 
-                        # 提取结果
-                        if isinstance(batch_result, BatchAnalysisResult):
-                            all_results.extend(batch_result.results)
+                        # 提取结果。备用模型同样只按当前批次回填编号。
+                        resolved_results = self._materialize_batch_results(batch_result, batch)
+                        if resolved_results is None:
+                            self.logger.warning(f"Grok批次返回格式异常: {type(batch_result)}")
+                        else:
+                            all_results.extend(resolved_results)
                             rolling_historical_titles = self._deduplicate_titles_preserving_order(
                                 rolling_historical_titles
-                                + self._extract_result_titles(batch_result.results)
+                                + self._extract_result_titles(resolved_results)
                             )
-                            self.logger.info(
-                                f"Grok备用模型批次返回 {len(batch_result.results)} 条结果"
-                            )
-                        else:
-                            self.logger.warning(f"Grok批次返回格式异常: {type(batch_result)}")
+                            self.logger.info(f"Grok备用模型批次返回 {len(resolved_results)} 条结果")
 
                     except Exception as fallback_error:
                         self.logger.error(f"Grok备用模型失败，停止当前分析: {fallback_error}")
@@ -619,6 +620,19 @@ class LLMAnalyzer:
                 continue
 
         return all_results
+
+    def _materialize_batch_results(
+        self,
+        batch_result: Any,
+        batch: List[ContentItem],
+    ) -> Optional[List[StructuredAnalysisResult]]:
+        """把模型输出的消息编号换成当前批次里的原文 URL。"""
+        if isinstance(batch_result, (IndexedBatchAnalysisResult, BatchAnalysisResult)):
+            return resolve_indexed_analysis_results(
+                batch_result.results,
+                [item.url for item in batch],
+            )
+        return None
 
     def _max_user_input_tokens(self) -> Optional[int]:
         """当前分析模型允许的用户输入 token 上限。"""
@@ -977,8 +991,8 @@ class LLMAnalyzer:
             self.logger.info(f"  • 响应类型: {type(response).__name__}")
             self.logger.info(f"  • 响应长度: {len(response_json)} 字符")
 
-            # 如果是BatchAnalysisResult，显示结果数量
-            if isinstance(response, BatchAnalysisResult):
+            # 如果是批量结果，显示结果数量
+            if isinstance(response, (BatchAnalysisResult, IndexedBatchAnalysisResult)):
                 self.logger.info(f"  • 分析结果数量: {len(response.results)}")
 
         except Exception as e:
@@ -1115,7 +1129,7 @@ class LLMAnalyzer:
             extra_body=extra_body,
         )
 
-        if isinstance(result, BatchAnalysisResult):
+        if not isinstance(result, StructuredAnalysisResult):
             raise TypeError("Expected StructuredAnalysisResult for single-content analysis")
 
         return result

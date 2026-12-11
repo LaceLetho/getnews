@@ -176,6 +176,194 @@ class BatchAnalysisResult(BaseModel):
         return v
 
 
+def coerce_source_ref(value: Any) -> Union[int, str]:
+    """把模型输出的来源收成消息编号，或保留原文字符串供后续精确匹配。"""
+    if isinstance(value, bool) or value is None:
+        raise ValueError("来源编号无效")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.isdigit():
+            return int(stripped)
+        if stripped:
+            return stripped
+    raise ValueError("来源编号必须是消息编号或 URL")
+
+
+class MessageSourceRef:
+    """模型输出里的来源。JSON Schema 只声明整数编号，运行时仍接受字符串。"""
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source_type: Any, handler: Any) -> Any:
+        from pydantic_core import core_schema
+
+        return core_schema.no_info_before_validator_function(
+            coerce_source_ref,
+            core_schema.union_schema([core_schema.int_schema(), core_schema.str_schema()]),
+        )
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, schema: Any, handler: Any) -> Dict[str, Any]:
+        return {"type": "integer", "minimum": 1, "description": "1-based message number"}
+
+
+class IndexedAnalysisResult(BaseModel):
+    """批量分析时模型返回的结果。来源是消息编号，还不是 URL。"""
+
+    time: str = Field(..., description="RFC 2822 timestamp")
+    category: str = Field(..., description="Event category")
+    weight_score: int = Field(..., ge=0, le=100, description="Importance score")
+    title: str = Field(..., min_length=1, description="Chinese title")
+    body: str = Field(..., min_length=1, description="Chinese body content")
+    source: MessageSourceRef = Field(..., description="Primary message number")
+    related_sources: List[MessageSourceRef] = Field(
+        default_factory=list,
+        description="Other input message numbers merged into this result",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_legacy_summary_payload(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+
+        normalized = dict(data)
+        summary = normalized.get("summary")
+        if isinstance(summary, str):
+            summary = summary.strip()
+
+        if summary:
+            if not str(normalized.get("title", "")).strip():
+                normalized["title"] = summary
+            if not str(normalized.get("body", "")).strip():
+                normalized["body"] = summary
+
+        return normalized
+
+    @field_validator("time", "category", "title", "body")
+    @classmethod
+    def strip_required_text(cls, value: str) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("字段不能为空")
+        return value.strip()
+
+    @field_validator("related_sources", mode="before")
+    @classmethod
+    def coerce_related_sources(cls, value: Any) -> List[Union[int, str]]:
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise ValueError("related_sources必须是列表")
+
+        coerced: List[Union[int, str]] = []
+        for item in value:
+            try:
+                coerced.append(coerce_source_ref(item))
+            except ValueError:
+                continue
+        return coerced
+
+
+class IndexedBatchAnalysisResult(BaseModel):
+    """批量分析的模型原始输出。编号还没有回填成 URL。"""
+
+    results: List[IndexedAnalysisResult] = Field(default_factory=list)
+
+    @field_validator("results")
+    @classmethod
+    def validate_results(
+        cls, value: Optional[List[IndexedAnalysisResult]]
+    ) -> List[IndexedAnalysisResult]:
+        if value is None:
+            return []
+        return value
+
+
+def resolve_indexed_analysis_results(
+    results: List[Any],
+    source_urls: List[str],
+) -> List[StructuredAnalysisResult]:
+    """按当前批次的消息编号把来源回填成输入里的原文 URL。"""
+    url_by_number = {
+        index: url for index, url in enumerate(source_urls, start=1) if isinstance(url, str) and url
+    }
+    known_urls = set(url_by_number.values())
+    resolved: List[StructuredAnalysisResult] = []
+
+    for result in results:
+        source_url = _resolve_source_ref(result.source, url_by_number, known_urls)
+        if source_url is None:
+            logger.warning(
+                "丢弃无法回填来源的分析结果: source=%s title=%s",
+                result.source,
+                result.title,
+            )
+            continue
+
+        related_urls: List[str] = []
+        for ref in result.related_sources:
+            related_url = _resolve_source_ref(ref, url_by_number, known_urls)
+            if related_url is None or related_url == source_url or related_url in related_urls:
+                continue
+            related_urls.append(related_url)
+
+        resolved.append(
+            StructuredAnalysisResult(
+                time=result.time,
+                category=result.category,
+                weight_score=result.weight_score,
+                title=result.title,
+                body=result.body,
+                source=source_url,
+                related_sources=related_urls,
+            )
+        )
+
+    return resolved
+
+
+def _resolve_source_ref(
+    ref: Any,
+    url_by_number: Dict[int, str],
+    known_urls: set,
+) -> Optional[str]:
+    if isinstance(ref, str) and ref.isdigit():
+        ref = int(ref)
+    if isinstance(ref, int) and not isinstance(ref, bool):
+        return url_by_number.get(ref)
+    if isinstance(ref, str) and ref in known_urls:
+        return ref
+    return None
+
+
+def _value_is_source_index(value: Any) -> bool:
+    if isinstance(value, bool) or value is None:
+        return False
+    if isinstance(value, int):
+        return True
+    return isinstance(value, str) and value.strip().isdigit()
+
+
+def _payload_uses_source_indexes(payload: Dict[str, Any]) -> bool:
+    for item in payload.get("results") or []:
+        if not isinstance(item, dict):
+            continue
+        if _value_is_source_index(item.get("source")):
+            return True
+        related = item.get("related_sources") or []
+        if isinstance(related, list) and any(_value_is_source_index(ref) for ref in related):
+            return True
+    return False
+
+
+AnalysisModelResponse = Union[
+    StructuredAnalysisResult,
+    BatchAnalysisResult,
+    IndexedBatchAnalysisResult,
+]
+
+
 class StructuredOutputManager:
     """
     结构化输出管理器
@@ -276,7 +464,7 @@ class StructuredOutputManager:
         enable_web_search: bool = False,
         conversation_id: Optional[str] = None,
         extra_body: Optional[Dict[str, Any]] = None,
-    ) -> Union[StructuredAnalysisResult, BatchAnalysisResult]:
+    ) -> AnalysisModelResponse:
         """
         强制大模型返回结构化响应
 
@@ -380,7 +568,7 @@ class StructuredOutputManager:
         batch_mode: bool,
         conversation_id: Optional[str] = None,
         extra_body: Optional[Dict[str, Any]] = None,
-    ) -> Union[StructuredAnalysisResult, BatchAnalysisResult]:
+    ) -> AnalysisModelResponse:
         """
         使用web_search工具时的特殊处理
 
@@ -390,8 +578,8 @@ class StructuredOutputManager:
         try:
             logger.info("启用web_search和x_search工具，使用responses.parse() API")
 
-            # 选择响应模型
-            response_model = BatchAnalysisResult if batch_mode else StructuredAnalysisResult
+            # 批量分析让模型输出消息编号；单条分析没有「消息 N」编号，仍输出 URL
+            response_model = IndexedBatchAnalysisResult if batch_mode else StructuredAnalysisResult
 
             # 将messages转换为单个input字符串
             # responses.parse API使用input参数而不是messages
@@ -503,12 +691,11 @@ class StructuredOutputManager:
         batch_mode: bool,
         conversation_id: Optional[str] = None,
         extra_body: Optional[Dict[str, Any]] = None,
-    ) -> Union[StructuredAnalysisResult, BatchAnalysisResult]:
+    ) -> AnalysisModelResponse:
         """DeepSeek 服务端网页搜索。搜索在服务端执行，客户端不回传工具结果。"""
 
         import json
 
-        response_model = BatchAnalysisResult if batch_mode else StructuredAnalysisResult
         call_params: Dict[str, Any] = {
             "model": model,
             "messages": messages,
@@ -544,8 +731,8 @@ class StructuredOutputManager:
             try:
                 parsed_data = json.loads(candidate)
                 if batch_mode:
-                    parsed_data = self._normalize_batch_payload(parsed_data)
-                return response_model(**parsed_data)
+                    return self._parse_batch_payload(parsed_data)
+                return StructuredAnalysisResult(**parsed_data)
             except (json.JSONDecodeError, ValidationError, ValueError):
                 continue
 
@@ -563,7 +750,7 @@ class StructuredOutputManager:
         batch_mode: bool,
         conversation_id: Optional[str] = None,
         extra_body: Optional[Dict[str, Any]] = None,
-    ) -> Union[StructuredAnalysisResult, BatchAnalysisResult]:
+    ) -> AnalysisModelResponse:
         """
         使用 Kimi 的 web_search 工具
 
@@ -576,9 +763,6 @@ class StructuredOutputManager:
 
         try:
             logger.info("启用 Kimi web_search 工具，使用标准 function calling")
-
-            # 解析阶段仍然需要知道目标输出模型
-            response_model = BatchAnalysisResult if batch_mode else StructuredAnalysisResult
 
             # Kimi 内置 web_search 需要使用 builtin_function 声明，不需要传参数 schema
             # 官方说明见：
@@ -745,10 +929,11 @@ class StructuredOutputManager:
                     try:
                         parsed_data = json.loads(parse_input)
 
+                        result: AnalysisModelResponse
                         if batch_mode:
-                            parsed_data = self._normalize_batch_payload(parsed_data)
-
-                        result = response_model(**parsed_data)
+                            result = self._parse_batch_payload(parsed_data)
+                        else:
+                            result = StructuredAnalysisResult(**parsed_data)
                         logger.info(
                             f"成功获取 Kimi web_search 结构化响应 (batch_mode={batch_mode})"
                         )
@@ -880,15 +1065,15 @@ class StructuredOutputManager:
         batch_mode: bool,
         enable_web_search: bool = False,
         conversation_id: Optional[str] = None,
-    ) -> Union[StructuredAnalysisResult, BatchAnalysisResult]:
+    ) -> AnalysisModelResponse:
         """使用instructor库强制结构化输出"""
         try:
             # 如果还没有设置instructor客户端，现在设置
             if self.instructor_client is None:
                 self.instructor_client = self.setup_instructor_client(llm_client)
 
-            # 选择响应模型
-            response_model = BatchAnalysisResult if batch_mode else StructuredAnalysisResult
+            # 批量分析的 schema 要求输出消息编号
+            response_model = IndexedBatchAnalysisResult if batch_mode else StructuredAnalysisResult
 
             # 构建调用参数
             call_params = {
@@ -951,7 +1136,7 @@ class StructuredOutputManager:
         enable_web_search: bool = False,
         conversation_id: Optional[str] = None,
         extra_body: Optional[Dict[str, Any]] = None,
-    ) -> Union[StructuredAnalysisResult, BatchAnalysisResult]:
+    ) -> AnalysisModelResponse:
         """使用原生JSON模式强制结构化输出"""
         try:
             # 添加JSON格式要求到系统消息
@@ -987,8 +1172,9 @@ class StructuredOutputManager:
             parsed_data = json.loads(content)
 
             # 验证和转换为Pydantic模型
+            result: AnalysisModelResponse
             if batch_mode:
-                result = BatchAnalysisResult(**parsed_data)
+                result = self._parse_batch_payload(parsed_data)
             else:
                 result = StructuredAnalysisResult(**parsed_data)
 
@@ -1080,8 +1266,8 @@ class StructuredOutputManager:
             "weight_score": 0-100 (整数),
             "title": "标题",
             "body": "正文",
-            "source": "原始 URL",
-            "related_sources": ["相关链接数组"]
+            "source": 1,
+            "related_sources": []
         }
     ]
 }
@@ -1097,8 +1283,8 @@ class StructuredOutputManager:
     "weight_score": 0-100 (整数),
     "title": "标题",
     "body": "正文",
-    "source": "原始 URL",
-    "related_sources": ["相关链接数组"]
+    "source": 1,
+    "related_sources": []
 }
 """
 
@@ -1247,7 +1433,7 @@ class StructuredOutputManager:
 
     def handle_malformed_response(
         self, response: str, batch_mode: bool = False
-    ) -> Union[StructuredAnalysisResult, BatchAnalysisResult, None]:
+    ) -> Optional[AnalysisModelResponse]:
         """
         处理格式错误的响应，尝试恢复
 
@@ -1290,8 +1476,7 @@ class StructuredOutputManager:
 
                 # 验证并转换
                 if batch_mode:
-                    parsed_data = self._normalize_batch_payload(parsed_data)
-                    return BatchAnalysisResult(**parsed_data)
+                    return self._parse_batch_payload(parsed_data)
                 else:
                     return StructuredAnalysisResult(**parsed_data)
 
@@ -1299,8 +1484,7 @@ class StructuredOutputManager:
                 try:
                     parsed_data = json.loads(json_str)
                     if batch_mode:
-                        parsed_data = self._normalize_batch_payload(parsed_data)
-                        return BatchAnalysisResult(**parsed_data)
+                        return self._parse_batch_payload(parsed_data)
                     return StructuredAnalysisResult(**parsed_data)
                 except (json.JSONDecodeError, ValidationError, ValueError):
                     continue
@@ -1308,8 +1492,7 @@ class StructuredOutputManager:
             # 尝试直接解析
             parsed_data = json.loads(response)
             if batch_mode:
-                parsed_data = self._normalize_batch_payload(parsed_data)
-                return BatchAnalysisResult(**parsed_data)
+                return self._parse_batch_payload(parsed_data)
             else:
                 return StructuredAnalysisResult(**parsed_data)
 
@@ -1410,9 +1593,7 @@ class StructuredOutputManager:
 
         return text.strip()
 
-    def _clean_result_grok_tags(
-        self, result: Union[StructuredAnalysisResult, BatchAnalysisResult]
-    ) -> Union[StructuredAnalysisResult, BatchAnalysisResult]:
+    def _clean_result_grok_tags(self, result: AnalysisModelResponse) -> AnalysisModelResponse:
         """清理结构化结果中的 Grok 标签
 
         Args:
@@ -1421,7 +1602,7 @@ class StructuredOutputManager:
         Returns:
             清理后的结果
         """
-        if isinstance(result, BatchAnalysisResult):
+        if isinstance(result, (BatchAnalysisResult, IndexedBatchAnalysisResult)):
             # 批量模式：清理每个结果项
             for item in result.results:
                 item.title = self._clean_grok_tags(item.title)
@@ -1435,7 +1616,7 @@ class StructuredOutputManager:
 
     def _fix_truncated_json(
         self, json_str: str, batch_mode: bool = False
-    ) -> Union[StructuredAnalysisResult, BatchAnalysisResult, None]:
+    ) -> Optional[AnalysisModelResponse]:
         """
         尝试修复截断的JSON字符串
 
@@ -1479,10 +1660,7 @@ class StructuredOutputManager:
             parsed_data = json.loads(json_str)
 
             if batch_mode:
-                # 如果返回的是列表，自动包装为 {"results": [...]}
-                if isinstance(parsed_data, list):
-                    parsed_data = {"results": parsed_data}
-                return BatchAnalysisResult(**parsed_data)
+                return self._parse_batch_payload(parsed_data)
             else:
                 return StructuredAnalysisResult(**parsed_data)
         except Exception as e:
@@ -1490,9 +1668,7 @@ class StructuredOutputManager:
             logger.debug(f"修复后的JSON: {json_str[:500]}...")
             return None
 
-    def _handle_malformed_json(
-        self, response: str, batch_mode: bool
-    ) -> Union[StructuredAnalysisResult, BatchAnalysisResult]:
+    def _handle_malformed_json(self, response: str, batch_mode: bool) -> AnalysisModelResponse:
         """处理格式错误的JSON"""
         result = self.handle_malformed_response(response, batch_mode)
         if result is None:
@@ -1574,6 +1750,15 @@ class StructuredOutputManager:
                     return text[: index + 1]
 
         return None
+
+    def _parse_batch_payload(
+        self, parsed_data: Any
+    ) -> Union[IndexedBatchAnalysisResult, BatchAnalysisResult]:
+        """编号输出回填前保留编号；已经是 URL 的旧输出继续按 URL 解析。"""
+        normalized = self._normalize_batch_payload(parsed_data)
+        if _payload_uses_source_indexes(normalized):
+            return IndexedBatchAnalysisResult(**normalized)
+        return BatchAnalysisResult(**normalized)
 
     def _normalize_batch_payload(self, parsed_data: Any) -> Dict[str, Any]:
         if isinstance(parsed_data, list):

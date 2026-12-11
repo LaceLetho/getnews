@@ -458,13 +458,13 @@ class TestLLMAnalyzer:
         batch_results = [
             BatchAnalysisResult(
                 results=[
-                    self._make_result("批次一最终标题 A", "https://example.com/final-1"),
-                    self._make_result("批次一最终标题 B", "https://example.com/final-2"),
+                    self._make_result("批次一最终标题 A", "https://example.com/batch-1-a"),
+                    self._make_result("批次一最终标题 B", "https://example.com/batch-1-b"),
                 ]
             ),
             BatchAnalysisResult(
                 results=[
-                    self._make_result("批次二最终标题", "https://example.com/final-3"),
+                    self._make_result("批次二最终标题", "https://example.com/batch-2-a"),
                 ]
             ),
         ]
@@ -506,7 +506,7 @@ class TestLLMAnalyzer:
         batch_results = [
             BatchAnalysisResult(
                 results=[
-                    self._make_result("第一批实际输出标题", "https://example.com/final-1"),
+                    self._make_result("第一批实际输出标题", "https://example.com/batch-1"),
                 ]
             ),
             BatchAnalysisResult(results=[]),
@@ -717,7 +717,7 @@ class TestLLMAnalyzer:
         items = [self._make_content_item("batch-1", "第一批输入标题")]
         fallback_result = BatchAnalysisResult(
             results=[
-                self._make_result("Grok 备用输出标题", "https://example.com/fallback"),
+                self._make_result("Grok 备用输出标题", "https://example.com/batch-1"),
             ]
         )
 
