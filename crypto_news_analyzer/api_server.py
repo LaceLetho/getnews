@@ -48,6 +48,12 @@ from .storage.repositories import (
     SQLiteAnalysisRepository,
 )
 from .storage.postgres_connection import check_postgres_ready
+from .utils.llm_request_log import (
+    default_log_path,
+    list_dates,
+    log_path_for_date,
+    read_log_tail,
+)
 
 logger = logging.getLogger(__name__)
 security = HTTPBearer()
@@ -1295,6 +1301,25 @@ def register_infrastructure_routes(app: FastAPI) -> None:
                     "error": "Database connectivity check failed",
                 },
             )
+
+    @app.get("/llm-request-logs")
+    async def llm_request_logs(
+        _: Annotated[str, Depends(verify_api_key)],
+        date: Optional[str] = None,
+    ):
+        """Return one day of raw LLM HTTP exchanges. Does not touch the database."""
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        selected = date or today
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", selected):
+            raise HTTPException(status_code=400, detail="date 必须是 YYYY-MM-DD")
+        directory = default_log_path().parent
+        content, truncated = read_log_tail(log_path_for_date(directory, selected, today))
+        return {
+            "date": selected,
+            "dates": list_dates(directory, today),
+            "truncated": truncated,
+            "content": content,
+        }
 
     @app.post(os.getenv("TELEGRAM_WEBHOOK_PATH", "/telegram/webhook"))
     async def telegram_webhook(req: Request, background_tasks: BackgroundTasks):

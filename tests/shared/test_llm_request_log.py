@@ -215,3 +215,41 @@ def test_openai_construction_sites_use_the_logged_client():
         text = path.read_text(encoding="utf-8")
         assert "build_logged_openai_client(" in text
         assert "OpenAI(" not in text
+
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from crypto_news_analyzer import api_server
+
+
+def test_llm_request_log_endpoint_returns_tail(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    monkeypatch.setenv("API_KEY", "test-api-key")
+    monkeypatch.setenv("LLM_REQUEST_LOG_PATH", str(tmp_path / LOG_FILENAME))
+    (tmp_path / LOG_FILENAME).write_text("===== today =====\nbody\n", encoding="utf-8")
+    (tmp_path / f"{LOG_FILENAME}.2026-12-10").write_text("yesterday\n", encoding="utf-8")
+    app = FastAPI()
+    api_server.register_infrastructure_routes(app)
+
+    with TestClient(app) as client:
+        missing = client.get("/llm-request-logs")
+        bad_key = client.get("/llm-request-logs", headers={"Authorization": "Bearer wrong"})
+        ok = client.get(
+            "/llm-request-logs",
+            headers={"Authorization": "Bearer test-api-key"},
+        )
+        invalid = client.get(
+            "/llm-request-logs?date=tomorrow",
+            headers={"Authorization": "Bearer test-api-key"},
+        )
+
+    assert missing.status_code == 401
+    assert bad_key.status_code == 401
+    assert invalid.status_code == 400
+    assert ok.status_code == 200
+    payload = ok.json()
+    assert payload["content"].startswith("===== today =====")
+    assert payload["truncated"] is False
+    assert "2026-12-10" in payload["dates"]
