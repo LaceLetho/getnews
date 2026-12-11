@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -52,9 +53,7 @@ def redact_url(url: str) -> str:
             query.append((key, REDACTED))
         else:
             query.append((key, value))
-    return urlunsplit(
-        (parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)
-    )
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
 
 
 def redact_body(body: bytes) -> str:
@@ -281,3 +280,47 @@ def _request_is_stream(body: bytes) -> bool:
     except (UnicodeDecodeError, json.JSONDecodeError):
         return False
     return isinstance(payload, dict) and payload.get("stream") is True
+
+
+_writer_lock = threading.Lock()
+_writer: Optional[LlmRequestLogWriter] = None
+
+
+def get_llm_request_log_writer() -> LlmRequestLogWriter:
+    global _writer
+    with _writer_lock:
+        if _writer is None:
+            _writer = LlmRequestLogWriter(default_log_path())
+        return _writer
+
+
+def reset_llm_request_log_writer_for_tests() -> None:
+    global _writer
+    with _writer_lock:
+        if _writer is not None:
+            _writer.close()
+        _writer = None
+
+
+def build_logged_openai_client(
+    *,
+    api_key: str,
+    base_url: Optional[str] = None,
+    default_headers: Optional[Mapping[str, str]] = None,
+) -> Any:
+    """OpenAI client whose HTTP transport appends raw exchanges to the log file.
+
+    DefaultHttpxClient keeps the SDK timeout (connect 5s, total 600s). A plain
+    httpx.Client would fall back to httpx's 5s total timeout.
+    """
+    from openai import DefaultHttpxClient, OpenAI
+
+    http_client = DefaultHttpxClient(
+        transport=LoggingTransport(httpx.HTTPTransport(), get_llm_request_log_writer()),
+    )
+    kwargs: dict[str, Any] = {"api_key": api_key, "http_client": http_client}
+    if base_url:
+        kwargs["base_url"] = base_url
+    if default_headers:
+        kwargs["default_headers"] = dict(default_headers)
+    return OpenAI(**kwargs)

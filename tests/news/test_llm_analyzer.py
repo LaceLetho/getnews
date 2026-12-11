@@ -131,8 +131,8 @@ class TestLLMAnalyzer:
         assert analyzer.KIMI_API_KEY == "test_kimi_key"
         assert analyzer.GROK_API_KEY == "test_grok_key"
 
-    @patch("crypto_news_analyzer.analyzers.llm_analyzer.OpenAI")
-    def test_opencode_go_initialization_uses_generic_openai_client_flow(self, mock_openai_cls):
+    @patch("crypto_news_analyzer.analyzers.llm_analyzer.build_logged_openai_client")
+    def test_opencode_go_initialization_uses_generic_openai_client_flow(self, mock_client_factory):
         runtime = resolve_model_runtime(
             ModelConfig(provider="opencode-go", name="kimi-k2.5", options={})
         )
@@ -143,14 +143,14 @@ class TestLLMAnalyzer:
             mock_mode=False,
         )
 
-        mock_openai_cls.assert_called_once_with(
+        mock_client_factory.assert_called_once_with(
             api_key="test-opencode-key",
             base_url="https://opencode.ai/zen/go/v1",
             default_headers={"User-Agent": "opencode-go-client/1.0"},
         )
         assert analyzer.analysis_provider == "opencode-go"
         assert analyzer.analysis_api_key == "test-opencode-key"
-        assert analyzer.client is mock_openai_cls.return_value
+        assert analyzer.client is mock_client_factory.return_value
         assert analyzer.client is not None
         assert getattr(analyzer.client, "_provider") == "opencode-go"
         assert analyzer._supports_web_search(runtime) is False
@@ -692,10 +692,10 @@ class TestLLMAnalyzer:
 
         assert formatted == raw_prompt
 
-    @patch("crypto_news_analyzer.analyzers.llm_analyzer.OpenAI")
+    @patch("crypto_news_analyzer.analyzers.llm_analyzer.build_logged_openai_client")
     def test_kimi_content_filter_fallback_uses_configured_grok_with_search(
         self,
-        mock_openai_cls,
+        mock_client_factory,
         mock_market_snapshot,
     ):
         llm_config = self._make_llm_config()
@@ -743,7 +743,7 @@ class TestLLMAnalyzer:
         ]
         assert fallback_call.kwargs["model"] == "grok-4-1-fast-reasoning"
         assert fallback_call.kwargs["enable_web_search"] is True
-        assert fallback_call.kwargs["llm_client"] is mock_openai_cls.return_value
+        assert fallback_call.kwargs["llm_client"] is mock_client_factory.return_value
         assert analyzer._last_used_model == "Kimi (主模型) -> Grok (备用模型)"
 
     @patch("crypto_news_analyzer.analyzers.llm_analyzer.OpenAI")

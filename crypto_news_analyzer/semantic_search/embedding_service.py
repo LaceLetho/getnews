@@ -10,6 +10,7 @@ except ImportError:
     OpenAI = None
 
 from ..models import ContentItem
+from ..utils.llm_request_log import build_logged_openai_client
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +44,7 @@ class EmbeddingService:
             return
 
         try:
-            self.client = OpenAI(api_key=self.api_key)
+            self.client = build_logged_openai_client(api_key=self.api_key)
         except Exception as exc:
             logger.warning(f"初始化EmbeddingService失败: {exc}")
             self.client = None

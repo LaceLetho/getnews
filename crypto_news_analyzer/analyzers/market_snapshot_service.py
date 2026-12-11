@@ -19,6 +19,7 @@ except ImportError:
     OpenAI = None
 
 from crypto_news_analyzer.utils.conversation_cache import ConversationIdManager
+from crypto_news_analyzer.utils.llm_request_log import build_logged_openai_client
 from ..config.llm_registry import ProviderRecord, get_provider_record
 from ..utils.llm_logging import (
     is_llm_debug_logging_enabled,
@@ -139,7 +140,7 @@ class MarketSnapshotService:
 
         if not mock_mode and self.market_provider == "grok" and self.GROK_API_KEY and OpenAI:
             try:
-                self.client = OpenAI(
+                self.client = build_logged_openai_client(
                     api_key=self.GROK_API_KEY,
                     base_url=self.grok_api_base,
                     default_headers={"x-grok-conv-id": self.conversation_id},

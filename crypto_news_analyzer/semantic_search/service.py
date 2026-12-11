@@ -22,6 +22,7 @@ from crypto_news_analyzer.domain.repositories import ContentRepository
 from crypto_news_analyzer.models import SemanticSearchConfig
 from crypto_news_analyzer.prompt_documents import load_prompt_text
 from crypto_news_analyzer.semantic_search.embedding_service import EmbeddingService
+from crypto_news_analyzer.utils.llm_request_log import build_logged_openai_client
 
 OpenAI: Any
 try:
@@ -1048,10 +1049,8 @@ class SemanticSearchService:
 
         default_headers = dict(runtime.provider.default_headers)
 
-        client_kwargs: Dict[str, Any] = {
-            "api_key": api_key,
-            "base_url": runtime.provider.base_url,
-        }
-        if default_headers:
-            client_kwargs["default_headers"] = default_headers
-        return OpenAI(**client_kwargs)
+        return build_logged_openai_client(
+            api_key=api_key,
+            base_url=runtime.provider.base_url,
+            default_headers=default_headers or None,
+        )

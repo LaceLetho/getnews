@@ -129,7 +129,9 @@ def test_transport_logs_exchange_without_changing_the_outbound_request(tmp_path:
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        return httpx.Response(201, json={"choices": [{"ok": True}]}, headers={"X-Api-Key": "resp-secret"})
+        return httpx.Response(
+            201, json={"choices": [{"ok": True}]}, headers={"X-Api-Key": "resp-secret"}
+        )
 
     path = tmp_path / LOG_FILENAME
     writer = LlmRequestLogWriter(path)
@@ -175,3 +177,41 @@ def test_transport_logs_connection_errors_and_reraises(tmp_path: Path):
     text = path.read_text(encoding="utf-8")
     assert "--- response error " in text
     assert "ConnectError" in text
+
+
+def test_logged_openai_client_uses_default_timeout_and_logging_transport(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    monkeypatch.setenv("LLM_REQUEST_LOG_PATH", str(tmp_path / LOG_FILENAME))
+    from crypto_news_analyzer.utils.llm_request_log import (
+        build_logged_openai_client,
+        reset_llm_request_log_writer_for_tests,
+    )
+
+    reset_llm_request_log_writer_for_tests()
+    client = build_logged_openai_client(
+        api_key="test-key",
+        base_url="https://api.example/v1",
+        default_headers={"X-Test": "1"},
+    )
+    try:
+        http_client = client._client
+        assert http_client.timeout.connect == 5.0
+        assert type(http_client._transport).__name__ == "LoggingTransport"
+    finally:
+        client.close()
+        reset_llm_request_log_writer_for_tests()
+
+
+def test_openai_construction_sites_use_the_logged_client():
+    root = Path(__file__).resolve().parents[2]
+    paths = [
+        root / "crypto_news_analyzer/analyzers/llm_analyzer.py",
+        root / "crypto_news_analyzer/analyzers/market_snapshot_service.py",
+        root / "crypto_news_analyzer/semantic_search/service.py",
+        root / "crypto_news_analyzer/semantic_search/embedding_service.py",
+    ]
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        assert "build_logged_openai_client(" in text
+        assert "OpenAI(" not in text

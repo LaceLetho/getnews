@@ -29,6 +29,7 @@ from ..config.llm_registry import (
 from ..models import ContentItem
 from ..prompt_documents import load_prompt_text
 from ..utils.conversation_cache import ConversationIdManager
+from ..utils.llm_request_log import build_logged_openai_client
 from .market_snapshot_service import MarketSnapshotService, MarketSnapshot
 from .structured_output_manager import (
     StructuredOutputManager,
@@ -220,14 +221,11 @@ class LLMAnalyzer:
         if conversation_header_name:
             default_headers[conversation_header_name] = self.conversation_id
 
-        client_kwargs: Dict[str, Any] = {
-            "api_key": api_key,
-            "base_url": runtime.provider.base_url,
-        }
-        if default_headers:
-            client_kwargs["default_headers"] = default_headers
-
-        client = OpenAI(**client_kwargs)
+        client = build_logged_openai_client(
+            api_key=api_key,
+            base_url=runtime.provider.base_url,
+            default_headers=default_headers or None,
+        )
         setattr(client, "_provider", runtime.provider_name)
         if conversation_header_name:
             self.logger.info(
