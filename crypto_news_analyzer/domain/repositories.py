@@ -413,7 +413,7 @@ class CacheRepository(ABC):
         since: datetime,
     ) -> List[str]:
         """
-        Get titles of messages sent since timestamp
+        Get titles sent at or after `since` and no later than now.
 
         Used to build historical_titles for deduplication.
         """

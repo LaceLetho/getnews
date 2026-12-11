@@ -15,6 +15,7 @@ import tempfile
 from datetime import datetime, timedelta
 from unittest.mock import Mock, patch, MagicMock
 from crypto_news_analyzer.execution_coordinator import MainController, ExecutionStatus
+from crypto_news_analyzer.storage.cache_manager import RECIPIENT_CACHE_LOOKBACK_HOURS
 from crypto_news_analyzer.models import StorageConfig
 from crypto_news_analyzer.analyzers.structured_output_manager import StructuredAnalysisResult
 
@@ -83,7 +84,7 @@ def test_cleanup_expired_cache_called_on_startup(temp_config_file):
             controller.initialize_system()
             
             # 验证cleanup_expired_cache被调用
-            mock_cleanup.assert_called_once_with(hours=24)
+            mock_cleanup.assert_called_once_with(hours=RECIPIENT_CACHE_LOOKBACK_HOURS)
 
 
 def test_cache_sent_messages_after_successful_send(temp_config_file):

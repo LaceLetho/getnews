@@ -147,85 +147,84 @@ class TestLLMAnalyzerCacheIntegration:
         assert "比特币价格突破50000美元" not in user_prompt
 
     def test_recipient_scoped_cached_titles_isolate_recipients(self):
-        anchor_time = datetime(2026, 3, 27, 12, 0, tzinfo=timezone.utc)
+        since = datetime.now(timezone.utc) - timedelta(hours=48)
 
         self._insert_cached_message(
             title="API 用户报告 A",
-            sent_at=anchor_time - timedelta(hours=2),
+            sent_at=since + timedelta(hours=2),
             recipient_key="api:42",
         )
         self._insert_cached_message(
             title="Telegram 用户报告 B",
-            sent_at=anchor_time - timedelta(hours=1),
+            sent_at=since + timedelta(hours=1),
             recipient_key="telegram:1001",
         )
         self._insert_cached_message(
             title="Legacy 全局报告",
-            sent_at=anchor_time - timedelta(hours=3),
+            sent_at=since + timedelta(hours=3),
             recipient_key=None,
         )
 
         assert self.cache_manager.get_recipient_cached_titles(
             recipient_key="api:42",
-            anchor_time=anchor_time,
+            since=since,
         ) == ["API 用户报告 A"]
         assert self.cache_manager.get_recipient_cached_titles(
             recipient_key="telegram:1001",
-            anchor_time=anchor_time,
+            since=since,
         ) == ["Telegram 用户报告 B"]
 
     def test_recipient_scoped_cached_titles_use_inclusive_utc_window(self):
-        anchor_time = datetime(2026, 3, 27, 12, 0, tzinfo=timezone.utc)
-        window_start = anchor_time - timedelta(hours=48)
+        since = datetime.now(timezone.utc) - timedelta(hours=48)
 
         self._insert_cached_message(
             title="窗口起点",
-            sent_at=window_start,
+            sent_at=since,
             recipient_key="api:42",
         )
         self._insert_cached_message(
-            title="窗口终点",
-            sent_at=anchor_time,
+            title="窗口内",
+            sent_at=since + timedelta(hours=1),
             recipient_key="api:42",
         )
         self._insert_cached_message(
             title="窗口前一秒",
-            sent_at=window_start - timedelta(seconds=1),
+            sent_at=since - timedelta(seconds=1),
             recipient_key="api:42",
         )
         self._insert_cached_message(
-            title="窗口后一秒",
-            sent_at=anchor_time + timedelta(seconds=1),
+            title="未来一小时",
+            sent_at=datetime.now(timezone.utc) + timedelta(hours=1),
             recipient_key="api:42",
         )
 
         assert self.cache_manager.get_recipient_cached_titles(
             recipient_key="api:42",
-            anchor_time=anchor_time,
-        ) == ["窗口起点", "窗口终点"]
+            since=since,
+        ) == ["窗口起点", "窗口内"]
 
     def test_recipient_scoped_cached_titles_are_deterministically_ordered(self):
-        anchor_time = datetime(2026, 3, 27, 12, 0, tzinfo=timezone.utc)
+        since = datetime.now(timezone.utc) - timedelta(hours=48)
 
         self._insert_cached_message(
             title="第三条",
-            sent_at=anchor_time - timedelta(hours=1),
+            sent_at=since + timedelta(hours=3),
             recipient_key="telegram:9001",
         )
         self._insert_cached_message(
             title="第一条",
-            sent_at=anchor_time - timedelta(hours=3),
+            sent_at=since + timedelta(hours=1),
             recipient_key="telegram:9001",
         )
         self._insert_cached_message(
             title="第二条",
-            sent_at=anchor_time - timedelta(hours=2),
+            sent_at=since + timedelta(hours=2),
             recipient_key="telegram:9001",
         )
 
         assert self.cache_manager.get_recipient_cached_titles(
             recipient_key="telegram:9001",
-            anchor_time=anchor_time,
+            since=since,
         ) == ["第一条", "第二条", "第三条"]
 
     def test_cached_prompt_formatting_keeps_legacy_global_rows(self):

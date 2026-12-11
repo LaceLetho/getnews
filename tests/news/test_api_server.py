@@ -161,13 +161,12 @@ class _FakeCacheManager:
             )
         return len(messages)
 
-    def get_recipient_cached_titles(self, recipient_key: str, anchor_time: datetime) -> list[str]:
-        window_start = anchor_time - timedelta(hours=48)
+    def get_recipient_cached_titles(self, recipient_key: str, since: datetime) -> list[str]:
+        until = datetime.now(timezone.utc)
         return [
             str(message["title"])
             for message in self.cached_messages
-            if message["recipient_key"] == recipient_key
-            and window_start <= message["sent_at"] <= anchor_time
+            if message["recipient_key"] == recipient_key and since <= message["sent_at"] <= until
         ]
 
 
@@ -291,12 +290,8 @@ class _FakeController:
         manual_source: str = "telegram",
     ) -> dict[str, object]:
         recipient_key = self._normalize_manual_recipient_key(manual_source, chat_id)
-        anchor_time = self.data_manager.get_last_successful_analysis_time(recipient_key)
-        historical_titles = (
-            self.cache_manager.get_recipient_cached_titles(recipient_key, anchor_time)
-            if anchor_time is not None
-            else []
-        )
+        since = datetime.now(timezone.utc) - timedelta(hours=48)
+        historical_titles = self.cache_manager.get_recipient_cached_titles(recipient_key, since)
         self.analyze_calls.append(
             {
                 "chat_id": chat_id,

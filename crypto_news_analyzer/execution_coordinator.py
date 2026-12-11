@@ -19,7 +19,7 @@ import signal
 import threading
 import time
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, List, Optional
 from dataclasses import dataclass, asdict
 from enum import Enum
@@ -33,6 +33,7 @@ from .config.llm_registry import (
     validate_llm_config_payload,
 )
 from .domain.models import DataSource, IngestionJob, IngestionJobStatus
+from .storage.cache_manager import RECIPIENT_CACHE_LOOKBACK_HOURS
 from .storage.data_manager import DataManager
 from .crawlers.data_source_factory import get_data_source_factory
 from .analyzers.llm_analyzer import LLMAnalyzer
@@ -258,26 +259,18 @@ class MainController:
         )
 
     def _get_manual_historical_titles(self, recipient_key: str) -> List[str]:
-        if self.analysis_repository is None:
-            raise ValueError("分析仓储未初始化")
-
         if self.cache_repository is None:
             self.logger.info(f"缓存仓储未初始化，recipient_key={recipient_key}，使用空历史标题集")
             return []
 
-        prior_success_time = self.analysis_repository.get_last_successful_analysis(recipient_key)
-        if prior_success_time is None:
-            self.logger.info(
-                f"手动分析无历史成功锚点，recipient_key={recipient_key}，使用空历史标题集"
-            )
-            return []
-
+        triggered_at = datetime.now(timezone.utc)
+        since = triggered_at - timedelta(hours=RECIPIENT_CACHE_LOOKBACK_HOURS)
         historical_titles = self.cache_repository.get_titles_since(
             recipient_key,
-            since=prior_success_time,
+            since=since,
         )
         self.logger.info(
-            f"手动分析历史标题查询完成，recipient_key={recipient_key}，anchor_time={prior_success_time.isoformat()}，titles={len(historical_titles)}"
+            f"手动分析历史标题查询完成，recipient_key={recipient_key}，since={since.isoformat()}，titles={len(historical_titles)}"
         )
         return historical_titles
 
@@ -485,7 +478,7 @@ class MainController:
             if self.cache_repository is None:
                 raise ValueError("缓存仓储未初始化")
             expired_count = self.cache_repository.cleanup_expired(
-                datetime.utcnow() - timedelta(hours=24)
+                datetime.utcnow() - timedelta(hours=RECIPIENT_CACHE_LOOKBACK_HOURS)
             )
             self.logger.info(f"清理了 {expired_count} 条过期缓存记录")
         except Exception as e:

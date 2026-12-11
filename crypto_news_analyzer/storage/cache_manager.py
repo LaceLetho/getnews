@@ -383,18 +383,18 @@ class SentMessageCacheManager:
     def get_recipient_cached_titles(
         self,
         recipient_key: str,
-        anchor_time: datetime,
+        since: datetime,
     ) -> List[str]:
+        """返回该接收者在 [since, now] 内已发送的标题，两端都包含。"""
         if not recipient_key:
             logger.info("recipient_key 为空，返回空标题列表")
             return []
 
-        if anchor_time.tzinfo is None:
-            anchor_time_utc = anchor_time.replace(tzinfo=timezone.utc)
+        if since.tzinfo is None:
+            since_utc = since.replace(tzinfo=timezone.utc)
         else:
-            anchor_time_utc = anchor_time.astimezone(timezone.utc)
-
-        window_start = anchor_time_utc - timedelta(hours=RECIPIENT_CACHE_LOOKBACK_HOURS)
+            since_utc = since.astimezone(timezone.utc)
+        until_utc = datetime.now(timezone.utc)
 
         with self._get_connection() as conn:
             cursor = conn.cursor()
@@ -409,7 +409,7 @@ class SentMessageCacheManager:
                           AND sent_at <= ?
                         ORDER BY sent_at ASC, id ASC
                         """),
-                    (recipient_key, window_start.isoformat(), anchor_time_utc.isoformat()),
+                    (recipient_key, since_utc.isoformat(), until_utc.isoformat()),
                 )
             else:
                 cursor.execute(
@@ -421,19 +421,19 @@ class SentMessageCacheManager:
                           AND julianday(sent_at) <= julianday(?)
                         ORDER BY julianday(sent_at) ASC, id ASC
                         """),
-                    (recipient_key, window_start.isoformat(), anchor_time_utc.isoformat()),
+                    (recipient_key, since_utc.isoformat(), until_utc.isoformat()),
                 )
 
             titles = [row["title"] for row in cursor.fetchall()]
             logger.info(f"获取到 {len(titles)} 条收件人缓存标题，recipient_key={recipient_key}")
             return titles
 
-    def cleanup_expired_cache(self, hours: int = 24) -> int:
+    def cleanup_expired_cache(self, hours: int = RECIPIENT_CACHE_LOOKBACK_HOURS) -> int:
         """
         清理过期的缓存记录
 
         Args:
-            hours: 保留时间（小时），默认24小时
+            hours: 保留时间（小时），默认与历史标题回看窗口一致
 
         Returns:
             删除的记录数量

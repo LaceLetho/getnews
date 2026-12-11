@@ -862,99 +862,38 @@ class TestMainController:
             }
         ]
 
-    def test_no_prior_manual_outdated_history_passes_explicit_empty_titles(
-        self, manual_history_controller
-    ):
-        controller = manual_history_controller
-        content_item = self._build_content_item()
-        recipient_key = controller._normalize_manual_recipient_key("api", "123")
-
-        self._seed_cached_title(
-            controller,
-            recipient_key=recipient_key,
-            sent_at=datetime.now(timezone.utc) - timedelta(hours=1),
-            title="recent cached title should be ignored without anchor",
-        )
-
-        controller.content_repository.get_content_items_since = Mock(return_value=[content_item])
-        self._configure_manual_analysis_success(controller, content_item)
-
-        result = controller.analyze_by_time_window(
-            chat_id="123",
-            time_window_hours=3,
-            manual_source="api",
-        )
-
-        assert result["success"] is True
-        assert (
-            controller.llm_analyzer.analyze_content_batch.call_args.kwargs["historical_titles"]
-            == []
-        )
-
-    def test_anchor_manual_outdated_history_passes_empty_titles_when_window_has_no_matches(
-        self, manual_history_controller
-    ):
-        controller = manual_history_controller
-        content_item = self._build_content_item()
-        recipient_key = controller._normalize_manual_recipient_key("api", "123")
-        prior_success = datetime(2026, 3, 26, 12, 0, tzinfo=timezone.utc)
-
-        self._seed_analysis_success(controller, recipient_key, prior_success)
-        self._seed_cached_title(
-            controller,
-            recipient_key=recipient_key,
-            sent_at=prior_success - timedelta(hours=48, seconds=1),
-            title="too old for anchored window",
-        )
-        self._seed_cached_title(
-            controller,
-            recipient_key=recipient_key,
-            sent_at=prior_success + timedelta(minutes=5),
-            title="too new for anchored window",
-        )
-
-        controller.content_repository.get_content_items_since = Mock(return_value=[content_item])
-        self._configure_manual_analysis_success(controller, content_item)
-
-        result = controller.analyze_by_time_window(
-            chat_id="123",
-            time_window_hours=3,
-            manual_source="api",
-        )
-
-        assert result["success"] is True
-        assert (
-            controller.llm_analyzer.analyze_content_batch.call_args.kwargs["historical_titles"]
-            == []
-        )
-
-    def test_anchor_manual_outdated_history_includes_titles_at_both_window_boundaries(
+    def test_manual_outdated_history_uses_titles_from_the_last_48_hours(
         self, manual_history_controller
     ):
         controller = manual_history_controller
         content_item = self._build_content_item()
         recipient_key = controller._normalize_manual_recipient_key("api", "123")
         other_recipient_key = controller._normalize_manual_recipient_key("telegram", "123")
-        prior_success = datetime(2026, 3, 26, 12, 0, tzinfo=timezone.utc)
+        triggered_at = datetime.now(timezone.utc)
 
-        self._seed_analysis_success(controller, recipient_key, prior_success)
         self._seed_cached_title(
             controller,
             recipient_key=recipient_key,
-            sent_at=prior_success - timedelta(hours=48),
-            title="window start title",
+            sent_at=triggered_at - timedelta(hours=47),
+            title="inside window title",
+        )
+        self._seed_cached_title(
+            controller,
+            recipient_key=recipient_key,
+            sent_at=triggered_at - timedelta(hours=1),
+            title="recent title",
         )
         self._seed_cached_title(
             controller,
             recipient_key=other_recipient_key,
-            sent_at=prior_success - timedelta(hours=24),
+            sent_at=triggered_at - timedelta(hours=1),
             title="other recipient title",
         )
         self._seed_cached_title(
             controller,
             recipient_key=recipient_key,
-            sent_at=prior_success,
-            title="anchor boundary title",
+            sent_at=triggered_at - timedelta(hours=49),
+            title="too old title",
         )
 
         controller.content_repository.get_content_items_since = Mock(return_value=[content_item])
@@ -970,11 +909,11 @@ class TestMainController:
         assert controller.llm_analyzer.analyze_content_batch.call_args.kwargs[
             "historical_titles"
         ] == [
-            "window start title",
-            "anchor boundary title",
+            "inside window title",
+            "recent title",
         ]
 
-    def test_anchor_manual_outdated_history_excludes_titles_after_anchor_even_if_recent_now(
+    def test_manual_outdated_history_includes_titles_sent_after_last_success(
         self, manual_history_controller
     ):
         controller = manual_history_controller
@@ -987,13 +926,13 @@ class TestMainController:
             controller,
             recipient_key=recipient_key,
             sent_at=prior_success - timedelta(hours=1),
-            title="before anchor title",
+            title="before last success",
         )
         self._seed_cached_title(
             controller,
             recipient_key=recipient_key,
             sent_at=prior_success + timedelta(minutes=30),
-            title="after anchor title",
+            title="after last success",
         )
 
         controller.content_repository.get_content_items_since = Mock(return_value=[content_item])
@@ -1009,7 +948,8 @@ class TestMainController:
         assert controller.llm_analyzer.analyze_content_batch.call_args.kwargs[
             "historical_titles"
         ] == [
-            "before anchor title",
+            "before last success",
+            "after last success",
         ]
 
     def test_required_llm_provider_env_vars_include_opencode_go(self, temp_config_file):

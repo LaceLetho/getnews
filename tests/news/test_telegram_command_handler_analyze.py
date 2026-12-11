@@ -111,13 +111,12 @@ class _HistoricalCacheManagerStub:
             )
         return len(messages)
 
-    def get_recipient_cached_titles(self, recipient_key, anchor_time):
-        window_start = anchor_time - timedelta(hours=48)
+    def get_recipient_cached_titles(self, recipient_key, since):
+        until = datetime.now(timezone.utc)
         return [
             message["title"]
             for message in self.cached_messages
-            if message["recipient_key"] == recipient_key
-            and window_start <= message["sent_at"] <= anchor_time
+            if message["recipient_key"] == recipient_key and since <= message["sent_at"] <= until
         ]
 
 
@@ -174,12 +173,8 @@ class _HistoricalCoordinatorStub:
 
     def analyze_by_time_window(self, chat_id, hours):
         recipient_key = self._resolve_manual_recipient_key(chat_id, manual_source="telegram")
-        anchor_time = self.data_manager.get_last_successful_analysis_time(recipient_key)
-        historical_titles = (
-            self.cache_manager.get_recipient_cached_titles(recipient_key, anchor_time)
-            if anchor_time is not None
-            else []
-        )
+        since = datetime.now(timezone.utc) - timedelta(hours=48)
+        historical_titles = self.cache_manager.get_recipient_cached_titles(recipient_key, since)
         self.analyze_calls.append(
             {
                 "chat_id": chat_id,
