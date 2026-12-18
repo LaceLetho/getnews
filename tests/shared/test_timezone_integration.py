@@ -53,7 +53,7 @@ class TestTimezoneIntegration(unittest.TestCase):
             StructuredAnalysisResult(
                 time="2024-01-15",
                 category="测试分类",
-                weight_score=8,
+                surprise_score=8,
                 title="测试摘要",
 
                 body="测试摘要",
@@ -87,7 +87,7 @@ class TestTimezoneIntegration(unittest.TestCase):
             StructuredAnalysisResult(
                 time="2024-01-15",
                 category="大户动向",
-                weight_score=9,
+                surprise_score=9,
                 title="测试新闻1",
 
                 body="测试新闻1",
@@ -96,7 +96,7 @@ class TestTimezoneIntegration(unittest.TestCase):
             StructuredAnalysisResult(
                 time="2024-01-15",
                 category="利率事件",
-                weight_score=7,
+                surprise_score=7,
                 title="测试新闻2",
 
                 body="测试新闻2",
@@ -201,7 +201,7 @@ class TestTimezoneIntegration(unittest.TestCase):
             StructuredAnalysisResult(
                 time="2024-01-15",
                 category="测试",
-                weight_score=8,
+                surprise_score=8,
                 title="测试",
 
                 body="测试",

@@ -1226,9 +1226,9 @@ class MainController:
                 result["success"] = True
                 return result
 
-            # 获取最小权重阈值配置
+            # 获取最小超出预期阈值
             llm_config = self.config_manager.config_data.get("llm_config", {})
-            min_weight_score = llm_config.get("min_weight_score", 50)
+            min_surprise_score = llm_config.get("min_surprise_score", 50)
 
             # 分析只走手动触发的去重路径：调用方传入的历史标题，并在批次之间滚动累积。
             analysis_results = self.llm_analyzer.analyze_content_batch(
@@ -1241,8 +1241,8 @@ class MainController:
             analysis_dict = {}
 
             for item, analysis in zip(all_content_items, analysis_results):
-                # 跳过低权重的内容
-                if analysis.weight_score < min_weight_score:
+                # 跳过超出预期程度低于阈值的内容
+                if analysis.surprise_score < min_surprise_score:
                     continue
 
                 category = analysis.category

@@ -28,7 +28,7 @@ def _indexed_result(source, title="标题") -> IndexedAnalysisResult:
     return IndexedAnalysisResult(
         time="Mon, 01 Jan 2024 12:00:00 +0000",
         category="Whale",
-        weight_score=80,
+        surprise_score=80,
         title=title,
         body="正文",
         source=source,
@@ -113,7 +113,7 @@ def test_integer_payload_parses_as_indexed_batch_and_url_payload_stays_resolved(
                     {
                         "time": "Mon, 01 Jan 2024 12:00:00 +0000",
                         "category": "Whale",
-                        "weight_score": 80,
+                        "surprise_score": 80,
                         "title": "标题",
                         "body": "正文",
                         "source": [1, 2],
@@ -130,7 +130,7 @@ def test_integer_payload_parses_as_indexed_batch_and_url_payload_stays_resolved(
                     {
                         "time": "Mon, 01 Jan 2024 12:00:00 +0000",
                         "category": "Whale",
-                        "weight_score": 80,
+                        "surprise_score": 80,
                         "title": "标题",
                         "body": "正文",
                         "source": "https://example.com/news/1",
@@ -210,7 +210,7 @@ def test_full_urls_from_the_model_keep_only_exact_input_matches():
                 StructuredAnalysisResult(
                     time="Mon, 01 Jan 2024 12:00:00 +0000",
                     category="Whale",
-                    weight_score=80,
+                    surprise_score=80,
                     title="保留原文",
                     body="正文",
                     source=[
@@ -222,7 +222,7 @@ def test_full_urls_from_the_model_keep_only_exact_input_matches():
                 StructuredAnalysisResult(
                     time="Mon, 01 Jan 2024 12:00:00 +0000",
                     category="Whale",
-                    weight_score=80,
+                    surprise_score=80,
                     title="只有检索链接",
                     body="正文",
                     source=["https://search.example/only-search"],

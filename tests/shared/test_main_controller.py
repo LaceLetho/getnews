@@ -39,7 +39,7 @@ class TestMainController:
 
         controller.config_manager = Mock()
         controller.config_manager.get_time_window_hours.return_value = 24
-        controller.config_manager.config_data = {"llm_config": {"min_weight_score": 50}}
+        controller.config_manager.config_data = {"llm_config": {"min_surprise_score": 50}}
 
         database_path = tmp_path / "analysis_history.db"
         controller.data_manager = DataManager(StorageConfig(database_path=str(database_path)))
@@ -103,7 +103,7 @@ class TestMainController:
         return StructuredAnalysisResult(
             time="Thu, 26 Mar 2026 04:00:00 +0000",
             category="大户动向",
-            weight_score=80,
+            surprise_score=80,
             title=f"analysis_title_{item_id}",
             body=f"analysis_body_{item_id}",
             source=f"https://example.com/{item_id}",
@@ -701,7 +701,7 @@ class TestMainController:
             analysis = StructuredAnalysisResult(
                 time="2024-01-01 12:00:00",
                 category="大户动向" if i % 2 == 0 else "利率事件",
-                weight_score=80,
+                surprise_score=80,
                 title=f"Test title {i}",
                 body=f"Test body {i}",
                 source=f"https://example.com/{i}",

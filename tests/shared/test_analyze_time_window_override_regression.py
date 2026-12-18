@@ -16,7 +16,7 @@ def test_analyze_by_time_window_respects_requested_window(tmp_path):
   "execution_interval": 10,
   "time_window_hours": 1,
   "storage": {"database_path": ":memory:", "retention_days": 30, "max_storage_mb": 1000, "cleanup_frequency": "daily"},
-  "llm_config": {"min_weight_score": 50},
+  "llm_config": {"min_surprise_score": 50},
   "rss_sources": [],
   "x_sources": [],
   "rest_api_sources": []
@@ -52,7 +52,7 @@ def test_analyze_by_time_window_respects_requested_window(tmp_path):
 
     controller.config_manager = Mock()
     controller.config_manager.get_time_window_hours.return_value = 1
-    controller.config_manager.config_data = {"llm_config": {"min_weight_score": 50}}
+    controller.config_manager.config_data = {"llm_config": {"min_surprise_score": 50}}
 
     controller.content_repository = Mock()
     controller.content_repository.get_content_items_since.return_value = content_items
@@ -64,7 +64,7 @@ def test_analyze_by_time_window_respects_requested_window(tmp_path):
         StructuredAnalysisResult(
             time="Thu, 26 Mar 2026 04:00:00 +0000",
             category="Whale",
-            weight_score=80,
+            surprise_score=80,
             title="标题1",
             body="正文1",
             source="https://example.com/1",
@@ -72,7 +72,7 @@ def test_analyze_by_time_window_respects_requested_window(tmp_path):
         StructuredAnalysisResult(
             time="Thu, 26 Mar 2026 04:00:00 +0000",
             category="Whale",
-            weight_score=81,
+            surprise_score=81,
             title="标题2",
             body="正文2",
             source="https://example.com/2",

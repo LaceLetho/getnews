@@ -37,7 +37,7 @@ class TestReportGenerator:
             StructuredAnalysisResult(
                 time="2024-01-01 12:00",
                 category="大户动向",
-                weight_score=85,
+                surprise_score=85,
                 title="某巨鲸地址转移10000 ETH到交易所",
 
                 body="某巨鲸地址转移10000 ETH到交易所",
@@ -46,7 +46,7 @@ class TestReportGenerator:
             StructuredAnalysisResult(
                 time="2024-01-01 13:30",
                 category="安全事件",
-                weight_score=95,
+                surprise_score=95,
                 title="某DeFi协议发现严重漏洞",
 
                 body="某DeFi协议发现严重漏洞",
@@ -55,7 +55,7 @@ class TestReportGenerator:
             StructuredAnalysisResult(
                 time="2024-01-01 14:15",
                 category="大户动向",
-                weight_score=75,
+                surprise_score=75,
                 title="机构投资者增持BTC",
 
                 body="机构投资者增持BTC",
@@ -191,7 +191,7 @@ class TestReportGenerator:
         item = StructuredAnalysisResult(
             time="2024-01-01 12:00",
             category="大户动向",
-            weight_score=85,
+            surprise_score=85,
             title="某巨鲸地址转移10000 ETH到交易所",
 
             body="某巨鲸地址转移10000 ETH到交易所",
@@ -241,7 +241,7 @@ class TestReportGenerator:
                 StructuredAnalysisResult(
                     time="2024-01-01 12:00",
                     category="大户动向",
-                    weight_score=85,
+                    surprise_score=85,
                     title="测试",
 
                     body="测试",
@@ -269,7 +269,7 @@ class TestReportGenerator:
                 StructuredAnalysisResult(
                     time="2024-01-01 12:00",
                     category="大户动向",
-                    weight_score=85,
+                    surprise_score=85,
                     title="测试",
 
                     body="测试",
@@ -375,7 +375,7 @@ class TestReportGenerator:
                 StructuredAnalysisResult(
                     time="2024-01-01 12:00",
                     category="分类A",
-                    weight_score=80,
+                    surprise_score=80,
                     title="测试1",
 
                     body="测试1",
@@ -386,7 +386,7 @@ class TestReportGenerator:
                 StructuredAnalysisResult(
                     time="2024-01-01 13:00",
                     category="分类B",
-                    weight_score=85,
+                    surprise_score=85,
                     title="测试2",
 
                     body="测试2",
@@ -395,7 +395,7 @@ class TestReportGenerator:
                 StructuredAnalysisResult(
                     time="2024-01-01 14:00",
                     category="分类B",
-                    weight_score=90,
+                    surprise_score=90,
                     title="测试3",
 
                     body="测试3",
@@ -404,7 +404,7 @@ class TestReportGenerator:
                 StructuredAnalysisResult(
                     time="2024-01-01 15:00",
                     category="分类B",
-                    weight_score=75,
+                    surprise_score=75,
                     title="测试4",
 
                     body="测试4",
@@ -428,7 +428,7 @@ class TestReportGenerator:
         item = StructuredAnalysisResult(
             time="2024-01-01 12:00",
             category="测试",
-            weight_score=80,
+            surprise_score=80,
             title="测试摘要",
 
             body="测试摘要",
@@ -442,8 +442,8 @@ class TestReportGenerator:
         assert "](" in formatted
         assert "https://example.com/news/123)" in formatted
     
-    def test_weight_score_display(self, report_generator):
-        """测试重要性评分的显示"""
+    def test_surprise_score_display(self, report_generator):
+        """测试超出预期分数的显示"""
         # 测试不同的评分
         test_cases = [
             (20, "⭐"),   # 低分：1颗星
@@ -456,7 +456,7 @@ class TestReportGenerator:
             item = StructuredAnalysisResult(
                 time="2024-01-01 12:00",
                 category="测试",
-                weight_score=score,
+                surprise_score=score,
                 title="测试",
 
                 body="测试",
@@ -501,7 +501,7 @@ class TestEdgeCases:
         item = StructuredAnalysisResult(
             time="2024-01-01 12:00",
             category="测试",
-            weight_score=80,
+            surprise_score=80,
             title="包含特殊字符: *粗体",
 
             body="* _斜体_ [链接]",
@@ -523,7 +523,7 @@ class TestEdgeCases:
             StructuredAnalysisResult(
                 time="2024-01-01 12:00",
                 category=long_category,
-                weight_score=80,
+                surprise_score=80,
                 title="测试",
 
                 body="测试",
@@ -543,7 +543,7 @@ class TestEdgeCases:
         item = StructuredAnalysisResult(
             time="2024-01-01 12:00",
             category="测试",
-            weight_score=80,
+            surprise_score=80,
             title="测试",
 
             body="测试",

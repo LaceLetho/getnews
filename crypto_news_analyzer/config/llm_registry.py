@@ -58,7 +58,7 @@ class LLMConfig:
     batch_size: int = 10
     market_prompt_path: str = "./prompts/market_summary_prompt.md"
     analysis_prompt_path: str = "./prompts/analysis_prompt.md"
-    min_weight_score: int = 50
+    min_surprise_score: int = 50
     cache_ttl_minutes: int = 240
     cached_messages_hours: int = 24
     enable_debug_logging: bool = False
@@ -87,8 +87,8 @@ class LLMConfig:
         if self.batch_size <= 0:
             raise ValueError("batch_size必须大于0")
 
-        if self.min_weight_score < 0 or self.min_weight_score > 100:
-            raise ValueError("min_weight_score必须在0到100之间")
+        if self.min_surprise_score < 0 or self.min_surprise_score > 100:
+            raise ValueError("min_surprise_score必须在0到100之间")
 
         if self.cache_ttl_minutes <= 0:
             raise ValueError("cache_ttl_minutes必须大于0")
@@ -326,7 +326,7 @@ def validate_llm_config_payload(payload: Any) -> LLMConfig:
         analysis_prompt_path=payload.get(
             "analysis_prompt_path", "./prompts/analysis_prompt.md"
         ),
-        min_weight_score=payload.get("min_weight_score", 50),
+        min_surprise_score=payload.get("min_surprise_score", 50),
         cache_ttl_minutes=payload.get("cache_ttl_minutes", 240),
         cached_messages_hours=payload.get("cached_messages_hours", 24),
         enable_debug_logging=payload.get("enable_debug_logging", False),

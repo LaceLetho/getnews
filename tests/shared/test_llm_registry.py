@@ -44,7 +44,7 @@ def build_valid_llm_config() -> dict[str, Any]:
         "batch_size": 500,
         "market_prompt_path": "./prompts/market_summary_prompt.md",
         "analysis_prompt_path": "./prompts/analysis_prompt.md",
-        "min_weight_score": 50,
+        "min_surprise_score": 50,
         "cache_ttl_minutes": 240,
         "cached_messages_hours": 24,
         "enable_debug_logging": False,

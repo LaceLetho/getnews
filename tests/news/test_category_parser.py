@@ -34,8 +34,10 @@ def test_parse_categories_from_prompt():
     assert categories["TraderView"].emoji == "🎯"
     assert "MacroLiquidity" in categories
     assert "Regulation" in categories
-    assert "NewProject" in categories
+    assert "Stock" in categories
+    assert "Arbitrage" in categories
     assert "BlackSwan" in categories
+    assert "MonetarySystem" not in categories
     
     # 验证系统默认分类
     assert "Uncategorized" in categories
@@ -71,8 +73,9 @@ def test_get_category_emoji_map():
     assert "交易观点" in emoji_map
     assert emoji_map["交易观点"] == "🎯"
     
-    # 验证不包含Security
+    # 验证不包含已删除分类
     assert "安全事件" not in emoji_map
+    assert "货币体系" not in emoji_map
 
 
 def test_category_parser_caching():

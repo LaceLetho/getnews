@@ -337,7 +337,7 @@ class TestComplexFormatting:
         result = formatter.format_message_item(
             time="2024-01-01 12:00",
             category="市场动态",
-            weight_score=80,
+            surprise_score=80,
             title="比特币价格突破新高",
             body="比特币价格突破新高",
             source_url="https://example.com/news/123",
@@ -354,7 +354,7 @@ class TestComplexFormatting:
         result = formatter.format_message_item(
             time="2024-01-01",
             category="重要",
-            weight_score=100,
+            surprise_score=100,
             title="测试",
             body="测试",
             source_url="https://test.com",
@@ -369,7 +369,7 @@ class TestComplexFormatting:
         result = formatter.format_message_item(
             time="2024-01-01",
             category="普通",
-            weight_score=10,
+            surprise_score=10,
             title="测试",
             body="测试",
             source_url="https://test.com",
@@ -383,7 +383,7 @@ class TestComplexFormatting:
         result = formatter.format_message_item(
             time="2024-01-01 12:00",
             category="市场动态",
-            weight_score=80,
+            surprise_score=80,
             title="合并报道",
             body="合并报道",
             source_url=[

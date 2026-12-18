@@ -48,7 +48,7 @@ class CategoryParser:
         "NewProject": "🚀",
         "Arbitrage": "💰",
         "Truth": "💡",
-        "MonetarySystem": "💵",
+        "MonetarySystem": "💵",  # 保留以防旧分类键
         "BlackSwan": "🦢",
         "Security": "🔒",  # 保留以防旧配置
         "Fed": "📊",  # 保留以防旧配置
@@ -66,7 +66,7 @@ class CategoryParser:
         "NewProject": "新产品",
         "Arbitrage": "套利机会",
         "Truth": "真相",
-        "MonetarySystem": "货币体系",
+        "MonetarySystem": "货币体系",  # 保留以防旧分类键
         "BlackSwan": "黑天鹅",
         "Security": "安全事件",  # 保留以防旧配置
         "Fed": "利率事件",  # 保留以防旧配置

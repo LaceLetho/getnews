@@ -38,7 +38,7 @@ def valid_structured_result(draw):
         "大户动向", "利率事件", "美国政府监管政策", 
         "安全事件", "新产品", "市场新现象"
     ]))
-    weight_score = draw(st.integers(min_value=0, max_value=100))
+    surprise_score = draw(st.integers(min_value=0, max_value=100))
     # 排除可能导致Telegram格式问题的字符：\*_[]`()
     summary = draw(st.text(min_size=20, max_size=200, alphabet=st.characters(
         blacklist_categories=('Cs', 'Cc'), blacklist_characters='\\*_[]`()'
@@ -53,7 +53,7 @@ def valid_structured_result(draw):
     return StructuredAnalysisResult(
         time=time_str,
         category=category,
-        weight_score=weight_score,
+        surprise_score=surprise_score,
         summary=summary,
         source=source
     )
@@ -332,7 +332,7 @@ class TestProperty12TelegramFormatCorrectness:
                 StructuredAnalysisResult(
                     time="2024-01-01 10:00",
                     category="TestCategory",
-                    weight_score=80,
+                    surprise_score=80,
                     title="Test summary",
 
                     body="Test summary",

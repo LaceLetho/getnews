@@ -259,7 +259,7 @@ class ReportGenerator:
         生成单个分类章节
 
         根据需求7.6、7.7、7.14实现分类章节格式化：
-        - 包含大模型返回的所有字段（time、category、weight_score、summary、source）
+        - 包含大模型返回的所有字段（time、category、surprise_score、title、body、source）
         - 将source字段格式化为Telegram超链接形式
         - 使用适当的Telegram格式化标记
 
@@ -315,7 +315,7 @@ class ReportGenerator:
         formatted = self.formatter.format_message_item(
             time=item.time,
             category=item.category,
-            weight_score=item.weight_score,
+            surprise_score=item.surprise_score,
             title=item.title,
             body=item.body,
             source_url=item.source,

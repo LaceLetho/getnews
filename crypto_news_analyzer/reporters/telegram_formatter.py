@@ -473,7 +473,7 @@ class TelegramFormatter:
         self,
         time: str,
         category: str,
-        weight_score: int,
+        surprise_score: int,
         title: str,
         body: str,
         source_url: Union[str, List[str]],
@@ -481,14 +481,14 @@ class TelegramFormatter:
         """格式化单条消息项
 
         根据需求7.6和7.7实现消息格式化：
-        - 包含大模型返回的所有字段（time、category、weight_score、title、body、source）
+        - 包含大模型返回的所有字段（time、category、surprise_score、title、body、source）
         - 将 source 中的每个 URL 格式化为 Telegram 超链接
         - 将 RFC 2822 格式时间转换为东八区显示
 
         Args:
             time: 时间（RFC 2822格式字符串，如 "Mon, 15 Jan 2024 14:30:00 +0000"）
             category: 分类
-            weight_score: 重要性评分
+            surprise_score: 超出预期程度，0-100
             title: 标题
             body: 正文
             source_url: 来源 URL，或这条结果的全部来源 URL
@@ -508,7 +508,7 @@ class TelegramFormatter:
             f"*{self.escape_special_characters(title)}*\n{self.escape_special_characters(body)}\n"
         )
         message += (
-            f"{self.escape_special_characters(simplified_time)} | {weight_score} | "
+            f"{self.escape_special_characters(simplified_time)} | {surprise_score} | "
             f"{' | '.join(source_links)}"
         )
 

@@ -35,7 +35,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 10:00",
                 category="Whale",
-                weight_score=80,
+                surprise_score=80,
                 title="大户转移资金",
 
                 body="大户转移资金",
@@ -44,7 +44,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 11:00",
                 category="Fed",
-                weight_score=90,
+                surprise_score=90,
                 title="美联储政策变化",
 
                 body="美联储政策变化",
@@ -53,7 +53,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 12:00",
                 category="Whale",
-                weight_score=75,
+                surprise_score=75,
                 title="另一个大户动向",
 
                 body="另一个大户动向",
@@ -80,7 +80,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 10:00",
                 category="  Whale  ",
-                weight_score=80,
+                surprise_score=80,
                 title="测试",
 
                 body="测试",
@@ -89,7 +89,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 11:00",
                 category="Whale",
-                weight_score=75,
+                surprise_score=75,
                 title="测试2",
 
                 body="测试2",
@@ -221,7 +221,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 10:00",
                 category="Whale",
-                weight_score=80,
+                surprise_score=80,
                 title="测试1",
 
                 body="测试1",
@@ -230,7 +230,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 11:00",
                 category="Whale",
-                weight_score=75,
+                surprise_score=75,
                 title="测试2",
 
                 body="测试2",
@@ -239,7 +239,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 12:00",
                 category="Fed",
-                weight_score=90,
+                surprise_score=90,
                 title="测试3",
 
                 body="测试3",
@@ -264,7 +264,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 10:00",
                 category="Whale",
-                weight_score=80,
+                surprise_score=80,
                 title="测试1",
 
                 body="测试1",
@@ -273,7 +273,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 11:00",
                 category="Fed",
-                weight_score=90,
+                surprise_score=90,
                 title="测试2",
 
                 body="测试2",
@@ -302,7 +302,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 10:00",
                 category="Whale",
-                weight_score=80,
+                surprise_score=80,
                 title="测试1",
 
                 body="测试1",
@@ -317,7 +317,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 11:00",
                 category="Whale",
-                weight_score=75,
+                surprise_score=75,
                 title="测试2",
 
                 body="测试2",
@@ -348,7 +348,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 10:00",
                 category="Whale",
-                weight_score=80,
+                surprise_score=80,
                 title="测试",
 
                 body="测试",
@@ -370,7 +370,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 10:00",
                 category="Whale",
-                weight_score=80,
+                surprise_score=80,
                 title="测试",
 
                 body="测试",
@@ -393,7 +393,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 10:00",
                 category="Whale",
-                weight_score=80,
+                surprise_score=80,
                 title="测试1",
 
                 body="测试1",
@@ -402,7 +402,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 11:00",
                 category="Fed",
-                weight_score=90,
+                surprise_score=90,
                 title="测试2",
 
                 body="测试2",
@@ -431,7 +431,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 10:00",
                 category="Whale",
-                weight_score=80,
+                surprise_score=80,
                 title="测试",
 
                 body="测试",
@@ -467,7 +467,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 10:00",
                 category="Whale",
-                weight_score=80,
+                surprise_score=80,
                 title="测试1",
 
                 body="测试1",
@@ -476,7 +476,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 11:00",
                 category="Fed",
-                weight_score=90,
+                surprise_score=90,
                 title="测试2",
 
                 body="测试2",
@@ -492,7 +492,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 12:00",
                 category="Whale",
-                weight_score=75,
+                surprise_score=75,
                 title="测试3",
 
                 body="测试3",
@@ -501,7 +501,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 13:00",
                 category="Fed",
-                weight_score=85,
+                surprise_score=85,
                 title="测试4",
 
                 body="测试4",
@@ -524,7 +524,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 10:00",
                 category="Whale",
-                weight_score=80,
+                surprise_score=80,
                 title="测试1",
 
                 body="测试1",
@@ -539,7 +539,7 @@ class TestDynamicClassificationManager:
             StructuredAnalysisResult(
                 time="2024-01-01 11:00",
                 category="Regulation",
-                weight_score=90,
+                surprise_score=90,
                 title="测试2",
 
                 body="测试2",

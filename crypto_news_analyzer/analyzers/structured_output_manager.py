@@ -24,6 +24,13 @@ from ..utils.llm_logging import (
 logger = logging.getLogger(__name__)
 
 
+def _promote_surprise_score(payload: Dict[str, Any]) -> None:
+    """把已删除的 weight_score 键收成 surprise_score。"""
+    if "surprise_score" not in payload and "weight_score" in payload:
+        payload["surprise_score"] = payload["weight_score"]
+    payload.pop("weight_score", None)
+
+
 class StructuredOutputLibrary(Enum):
     """支持的结构化输出库"""
 
@@ -58,7 +65,7 @@ class StructuredAnalysisResult(BaseModel):
             "example": {
                 "time": "Mon, 15 Jan 2024 14:30:00 +0000",
                 "category": "Whale",
-                "weight_score": 85,
+                "surprise_score": 85,
                 "title": "某巨鲸地址转移10000 ETH到交易所",
                 "body": "该地址在过去24小时内分批转移，目前交易所钱包余额增加显著，可能预示短期抛压",
                 "source": [
@@ -71,7 +78,9 @@ class StructuredAnalysisResult(BaseModel):
 
     time: str = Field(..., description="RFC 2822 timestamp")
     category: str = Field(..., description="Event category")
-    weight_score: int = Field(..., ge=0, le=100, description="Importance score")
+    surprise_score: int = Field(
+        ..., ge=0, le=100, description="How far the event exceeds expectations"
+    )
     title: str = Field(..., min_length=1, description="Chinese title")
     body: str = Field(..., min_length=1, description="Chinese body content")
     source: List[str] = Field(..., description="Original URLs for this result")
@@ -83,6 +92,7 @@ class StructuredAnalysisResult(BaseModel):
             return data
 
         normalized = dict(data)
+        _promote_surprise_score(normalized)
         summary = normalized.get("summary")
         if isinstance(summary, str):
             summary = summary.strip()
@@ -242,7 +252,9 @@ class IndexedAnalysisResult(BaseModel):
 
     time: str = Field(..., description="RFC 2822 timestamp")
     category: str = Field(..., description="Event category")
-    weight_score: int = Field(..., ge=0, le=100, description="Importance score")
+    surprise_score: int = Field(
+        ..., ge=0, le=100, description="How far the event exceeds expectations"
+    )
     title: str = Field(..., min_length=1, description="Chinese title")
     body: str = Field(..., min_length=1, description="Chinese body content")
     source: MessageSourceList = Field(..., description="Message numbers for this result")
@@ -254,6 +266,7 @@ class IndexedAnalysisResult(BaseModel):
             return data
 
         normalized = dict(data)
+        _promote_surprise_score(normalized)
         summary = normalized.get("summary")
         if isinstance(summary, str):
             summary = summary.strip()
@@ -334,7 +347,7 @@ def resolve_indexed_analysis_results(
             StructuredAnalysisResult(
                 time=result.time,
                 category=result.category,
-                weight_score=result.weight_score,
+                surprise_score=result.surprise_score,
                 title=result.title,
                 body=result.body,
                 source=resolved_urls,
@@ -1299,8 +1312,8 @@ class StructuredOutputManager:
     "results": [
         {
             "time": "RFC 2822 格式时间",
-            "category": "根据上文[Category Definitions]分类，如：Whale、TraderView、MacroLiquidity、Truth、MonetarySystem",
-            "weight_score": 0-100 (整数),
+            "category": "根据上文[Category Definitions]分类，如：Stock、Whale、TraderView、MacroLiquidity、BlackSwan",
+            "surprise_score": "0-100 的整数，表示超出预期的程度",
             "title": "标题",
             "body": "正文",
             "source": [1]
@@ -1315,8 +1328,8 @@ class StructuredOutputManager:
 你必须返回一个JSON对象，格式如下：
 {
     "time": "RFC 2822 格式时间",
-    "category": "根据上文[Category Definitions]分类，如：Whale、TraderView、MacroLiquidity、Truth、MonetarySystem",
-    "weight_score": 0-100 (整数),
+    "category": "根据上文[Category Definitions]分类，如：Stock、Whale、TraderView、MacroLiquidity、BlackSwan",
+    "surprise_score": "0-100 的整数，表示超出预期的程度",
     "title": "标题",
     "body": "正文",
     "source": "原始 URL"
@@ -1398,7 +1411,7 @@ class StructuredOutputManager:
             errors.append("缺少必需字段: summary")
 
         # 检查必需字段
-        required_fields = ["time", "category", "weight_score", "title", "body", "source"]
+        required_fields = ["time", "category", "surprise_score", "title", "body", "source"]
         for field in required_fields:
             if field not in result:
                 errors.append(f"缺少必需字段: {field}")
@@ -1410,11 +1423,11 @@ class StructuredOutputManager:
         if "category" in result and not isinstance(result["category"], str):
             errors.append("category字段必须是字符串")
 
-        if "weight_score" in result:
-            if not isinstance(result["weight_score"], int):
-                errors.append("weight_score字段必须是整数")
-            elif not 0 <= result["weight_score"] <= 100:
-                errors.append("weight_score必须在0-100之间")
+        if "surprise_score" in result:
+            if not isinstance(result["surprise_score"], int):
+                errors.append("surprise_score字段必须是整数")
+            elif not 0 <= result["surprise_score"] <= 100:
+                errors.append("surprise_score必须在0-100之间")
 
         if "title" in result:
             if not isinstance(result["title"], str):
@@ -1449,6 +1462,7 @@ class StructuredOutputManager:
             return {}
 
         normalized = dict(result)
+        _promote_surprise_score(normalized)
         summary = normalized.get("summary")
         if isinstance(summary, str):
             summary = summary.strip()
@@ -1833,7 +1847,7 @@ class StructuredOutputManager:
         single_example = {
             "time": "Mon, 15 Jan 2024 14:30:00 +0000",
             "category": "Whale",
-            "weight_score": 85,
+            "surprise_score": 85,
             "title": "某巨鲸地址转移10000 ETH到交易所",
             "body": "该地址在过去24小时内分批转移，目前交易所钱包余额增加显著，可能预示短期抛压",
             "source": [
@@ -1849,7 +1863,7 @@ class StructuredOutputManager:
                     {
                         "time": "Mon, 15 Jan 2024 15:45:00 +0000",
                         "category": "Regulation",
-                        "weight_score": 95,
+                        "surprise_score": 95,
                         "title": "SEC批准现货比特币ETF",
                         "body": "这是自2013年以来首次批准，标志着加密货币监管的重大转折点，预计将带来大量机构资金流入",
                         "source": [

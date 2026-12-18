@@ -1040,7 +1040,6 @@ class LLMAnalyzer:
             "NewProject",
             "Arbitrage",
             "Truth",
-            "MonetarySystem",
             "BlackSwan",
         ]
 
@@ -1051,7 +1050,7 @@ class LLMAnalyzer:
                     StructuredAnalysisResult(
                         time=item.publish_time.strftime("%Y-%m-%d %H:%M"),
                         category=categories[i % len(categories)],
-                        weight_score=50 + (i * 10) % 50,
+                        surprise_score=50 + (i * 10) % 50,
                         title=item.title,
                         body=f"模拟分析: {item.title[:50]}...",
                         source=[item.url],
@@ -1094,7 +1093,7 @@ class LLMAnalyzer:
             return StructuredAnalysisResult(
                 time=datetime.now().strftime("%Y-%m-%d %H:%M"),
                 category="BlackSwan",
-                weight_score=75,
+                surprise_score=75,
                 title=content[:50],
                 body=f"模拟分析: {content[:50]}...",
                 source=["https://example.com/mock"],

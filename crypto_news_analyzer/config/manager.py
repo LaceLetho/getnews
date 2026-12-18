@@ -508,7 +508,7 @@ class ConfigManager:
                 "market_prompt_path": "./prompts/market_summary_prompt.md",
                 "analysis_prompt_path": "./prompts/analysis_prompt.md",
                 "batch_size": 10,
-                "min_weight_score": 50,
+                "min_surprise_score": 50,
                 "cache_ttl_minutes": 240,
                 "cached_messages_hours": 24,
                 "enable_debug_logging": False,

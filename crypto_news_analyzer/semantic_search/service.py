@@ -124,7 +124,7 @@ class SemanticSearchService:
             analysis_prompt_path=llm_config_payload.get(
                 "analysis_prompt_path", "./prompts/analysis_prompt.md"
             ),
-            min_weight_score=llm_config_payload.get("min_weight_score", 50),
+            min_surprise_score=llm_config_payload.get("min_surprise_score", 50),
             cache_ttl_minutes=llm_config_payload.get("cache_ttl_minutes", 240),
             cached_messages_hours=llm_config_payload.get("cached_messages_hours", 24),
             enable_debug_logging=llm_config_payload.get("enable_debug_logging", False),

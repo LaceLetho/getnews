@@ -104,7 +104,7 @@ def test_cache_sent_messages_after_successful_send(temp_config_file):
             StructuredAnalysisResult(
                 time="2024-01-01 12:00",
                 category="大户动向",
-                weight_score=85,
+                surprise_score=85,
                 title="某巨鲸地址转移10000 ETH",
 
                 body="某巨鲸地址转移10000 ETH",
@@ -113,7 +113,7 @@ def test_cache_sent_messages_after_successful_send(temp_config_file):
             StructuredAnalysisResult(
                 time="2024-01-01 13:00",
                 category="大户动向",
-                weight_score=90,
+                surprise_score=90,
                 title="大户买入BTC",
 
                 body="大户买入BTC",
@@ -124,7 +124,7 @@ def test_cache_sent_messages_after_successful_send(temp_config_file):
             StructuredAnalysisResult(
                 time="2024-01-01 14:00",
                 category="市场新现象",
-                weight_score=75,
+                surprise_score=75,
                 title="新的DeFi协议上线",
 
                 body="新的DeFi协议上线",
@@ -178,7 +178,7 @@ def test_cache_statistics_logged_after_caching(temp_config_file):
             StructuredAnalysisResult(
                 time="2024-01-01 12:00",
                 category="大户动向",
-                weight_score=85,
+                surprise_score=85,
                 title="测试消息",
 
                 body="测试消息",
@@ -229,7 +229,7 @@ def test_cache_failure_does_not_affect_main_flow(temp_config_file):
             StructuredAnalysisResult(
                 time="2024-01-01 12:00",
                 category="大户动向",
-                weight_score=85,
+                surprise_score=85,
                 title="测试消息",
 
                 body="测试消息",
@@ -287,7 +287,7 @@ def test_manual_execution_uses_cache(temp_config_file):
                     StructuredAnalysisResult(
                         time="2024-01-01 12:00",
                         category="大户动向",
-                        weight_score=85,
+                        surprise_score=85,
                         title="手动触发测试",
 
                         body="手动触发测试",

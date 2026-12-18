@@ -85,7 +85,7 @@ def mock_analysis_results():
         StructuredAnalysisResult(
             time="2024-01-01 12:00",
             category="大户动向",
-            weight_score=85,
+            surprise_score=85,
             title="比特币突破50000美元",
 
             body="比特币突破50000美元",
@@ -94,7 +94,7 @@ def mock_analysis_results():
         StructuredAnalysisResult(
             time="2024-01-01 13:00",
             category="新产品",
-            weight_score=75,
+            surprise_score=75,
             title="以太坊升级完成",
 
             body="以太坊升级完成",
@@ -103,7 +103,7 @@ def mock_analysis_results():
         StructuredAnalysisResult(
             time="2024-01-01 14:00",
             category="美国政府监管政策",
-            weight_score=95,
+            surprise_score=95,
             title="SEC批准比特币ETF",
 
             body="SEC批准比特币ETF",
@@ -349,7 +349,7 @@ class TestStructuredOutputValidation:
         response = {
             "time": "2024-01-01 12:00",
             "category": "大户动向",
-            "weight_score": 85,
+            "surprise_score": 85,
             "summary": "测试摘要",
             "source": "https://example.com/news"
         }
@@ -373,19 +373,19 @@ class TestStructuredOutputValidation:
         
         assert result.is_valid is False
         assert len(result.errors) > 0
-        assert any("weight_score" in err for err in result.errors)
+        assert any("surprise_score" in err for err in result.errors)
         assert any("summary" in err for err in result.errors)
         assert any("source" in err for err in result.errors)
     
-    def test_validate_weight_score_range(self):
-        """测试weight_score范围验证 (需求 5.14)"""
+    def test_validate_surprise_score_range(self):
+        """测试surprise_score范围验证 (需求 5.14)"""
         manager = StructuredOutputManager()
         
         # 超出范围
         response = {
             "time": "2024-01-01 12:00",
             "category": "测试",
-            "weight_score": 150,
+            "surprise_score": 150,
             "summary": "测试",
             "source": "https://example.com"
         }
@@ -403,7 +403,7 @@ class TestStructuredOutputValidation:
         response = {
             "time": "2024-01-01 12:00",
             "category": "测试",
-            "weight_score": 50,
+            "surprise_score": 50,
             "summary": "测试",
             "source": "not-a-valid-url"
         }
@@ -422,14 +422,14 @@ class TestStructuredOutputValidation:
                 {
                     "time": "2024-01-01 12:00",
                     "category": "大户动向",
-                    "weight_score": 85,
+                    "surprise_score": 85,
                     "summary": "测试1",
                     "source": "https://example.com/1"
                 },
                 {
                     "time": "2024-01-01 13:00",
                     "category": "安全事件",
-                    "weight_score": 95,
+                    "surprise_score": 95,
                     "summary": "测试2",
                     "source": "https://example.com/2"
                 }
@@ -461,7 +461,7 @@ class TestStructuredOutputValidation:
                 {
                     "time": "2024-01-01 12:00",
                     "category": "测试",
-                    "weight_score": 85,
+                    "surprise_score": 85,
                     "summary": "测试1",
                     "source": "https://example.com/1"
                 },
@@ -490,7 +490,7 @@ class TestStructuredOutputRecovery:
 {
     "time": "2024-01-01 12:00",
     "category": "大户动向",
-    "weight_score": 85,
+    "surprise_score": 85,
     "summary": "测试摘要",
     "source": "https://example.com/news"
 }
@@ -513,7 +513,7 @@ class TestStructuredOutputRecovery:
         {
             "time": "2024-01-01 12:00",
             "category": "测试",
-            "weight_score": 85,
+            "surprise_score": 85,
             "summary": "测试",
             "source": "https://example.com/1"
         }
@@ -591,7 +591,7 @@ class TestDynamicClassificationDiscovery:
             StructuredAnalysisResult(
                 time="2024-01-01 15:00",
                 category="大户动向",
-                weight_score=80,
+                surprise_score=80,
                 title="另一个大户动向",
 
                 body="另一个大户动向",
@@ -702,7 +702,7 @@ class TestBatchAnalysisAndDeduplication:
         return StructuredAnalysisResult(
             time="Mon, 01 Jan 2024 12:00:00 +0000",
             category="Whale",
-            weight_score=80,
+            surprise_score=80,
             title=title,
             body=f"{title} 的正文",
             source=source,
@@ -723,7 +723,7 @@ class TestBatchAnalysisAndDeduplication:
             assert isinstance(result, StructuredAnalysisResult)
             assert result.time is not None
             assert result.category is not None
-            assert 0 <= result.weight_score <= 100
+            assert 0 <= result.surprise_score <= 100
     
     def test_batch_analysis_empty_input(self):
         """测试空输入的批量分析 (需求 5.17)"""
@@ -915,7 +915,7 @@ class TestFourStepAnalysisWorkflow:
             assert isinstance(result, StructuredAnalysisResult)
             assert result.time is not None
             assert result.category is not None
-            assert 0 <= result.weight_score <= 100
+            assert 0 <= result.surprise_score <= 100
             assert result.summary is not None
             assert result.source is not None
     

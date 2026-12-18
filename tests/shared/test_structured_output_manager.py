@@ -32,7 +32,7 @@ class TestStructuredAnalysisResult:
         result = StructuredAnalysisResult(
             time="2024-01-01 12:00",
             category="大户动向",
-            weight_score=85,
+            surprise_score=85,
             title="某巨鲸地址转移10000 ETH到交易所",
             body="某巨鲸地址转移10000 ETH到交易所",
             source="https://example.com/news/123",
@@ -40,40 +40,40 @@ class TestStructuredAnalysisResult:
 
         assert result.time == "2024-01-01 12:00"
         assert result.category == "大户动向"
-        assert result.weight_score == 85
+        assert result.surprise_score == 85
         assert result.title == "某巨鲸地址转移10000 ETH到交易所"
         assert result.body == "某巨鲸地址转移10000 ETH到交易所"
         assert result.source == ["https://example.com/news/123"]
 
-    def test_weight_score_validation(self):
-        """测试weight_score的范围验证"""
+    def test_surprise_score_validation(self):
+        """测试surprise_score的范围验证"""
         # 有效范围
         result = StructuredAnalysisResult(
             time="2024-01-01 12:00",
             category="测试",
-            weight_score=0,
+            surprise_score=0,
             title="测试",
             body="测试",
             source="https://example.com",
         )
-        assert result.weight_score == 0
+        assert result.surprise_score == 0
 
         result = StructuredAnalysisResult(
             time="2024-01-01 12:00",
             category="测试",
-            weight_score=100,
+            surprise_score=100,
             title="测试",
             body="测试",
             source="https://example.com",
         )
-        assert result.weight_score == 100
+        assert result.surprise_score == 100
 
         # 无效范围
         with pytest.raises(ValidationError):
             StructuredAnalysisResult(
                 time="2024-01-01 12:00",
                 category="测试",
-                weight_score=-1,
+                surprise_score=-1,
                 title="测试",
                 body="测试",
                 source="https://example.com",
@@ -83,7 +83,7 @@ class TestStructuredAnalysisResult:
             StructuredAnalysisResult(
                 time="2024-01-01 12:00",
                 category="测试",
-                weight_score=101,
+                surprise_score=101,
                 title="测试",
                 body="测试",
                 source="https://example.com",
@@ -96,7 +96,7 @@ class TestStructuredAnalysisResult:
             StructuredAnalysisResult(
                 time="",
                 category="测试",
-                weight_score=50,
+                surprise_score=50,
                 title="测试",
                 body="测试",
                 source="https://example.com",
@@ -107,7 +107,7 @@ class TestStructuredAnalysisResult:
             StructuredAnalysisResult(
                 time="2024-01-01 12:00",
                 category="",
-                weight_score=50,
+                surprise_score=50,
                 title="测试",
                 body="测试",
                 source="https://example.com",
@@ -118,7 +118,7 @@ class TestStructuredAnalysisResult:
             StructuredAnalysisResult(
                 time="2024-01-01 12:00",
                 category="测试",
-                weight_score=50,
+                surprise_score=50,
                 title="",
                 body="测试",
                 source="https://example.com",
@@ -129,7 +129,7 @@ class TestStructuredAnalysisResult:
             StructuredAnalysisResult(
                 time="2024-01-01 12:00",
                 category="测试",
-                weight_score=50,
+                surprise_score=50,
                 title="测试",
                 body="",
                 source="https://example.com",
@@ -141,7 +141,7 @@ class TestStructuredAnalysisResult:
         result = StructuredAnalysisResult(
             time="2024-01-01 12:00",
             category="测试",
-            weight_score=50,
+            surprise_score=50,
             title="测试",
             body="测试",
             source="https://example.com/news",
@@ -151,7 +151,7 @@ class TestStructuredAnalysisResult:
         result = StructuredAnalysisResult(
             time="2024-01-01 12:00",
             category="测试",
-            weight_score=50,
+            surprise_score=50,
             title="测试",
             body="测试",
             source="http://example.com/news",
@@ -163,7 +163,7 @@ class TestStructuredAnalysisResult:
             StructuredAnalysisResult(
                 time="2024-01-01 12:00",
                 category="测试",
-                weight_score=50,
+                surprise_score=50,
                 title="测试",
                 body="测试",
                 source="not-a-url",
@@ -185,7 +185,7 @@ class TestBatchAnalysisResult:
             StructuredAnalysisResult(
                 time="2024-01-01 12:00",
                 category="大户动向",
-                weight_score=85,
+                surprise_score=85,
                 title="测试1",
                 body="测试1",
                 source="https://example.com/1",
@@ -193,7 +193,7 @@ class TestBatchAnalysisResult:
             StructuredAnalysisResult(
                 time="2024-01-01 13:00",
                 category="安全事件",
-                weight_score=95,
+                surprise_score=95,
                 title="测试2",
                 body="测试2",
                 source="https://example.com/2",
@@ -235,7 +235,7 @@ class TestStructuredOutputManager:
         assert "properties" in schema
         assert "time" in schema["properties"]
         assert "category" in schema["properties"]
-        assert "weight_score" in schema["properties"]
+        assert "surprise_score" in schema["properties"]
         assert "title" in schema["properties"]
         assert "body" in schema["properties"]
         assert "source" in schema["properties"]
@@ -259,7 +259,7 @@ class TestStructuredOutputManager:
         response = {
             "time": "2024-01-01 12:00",
             "category": "大户动向",
-            "weight_score": 85,
+            "surprise_score": 85,
             "title": "测试标题",
             "body": "测试内容",
             "source": "https://example.com/news",
@@ -293,7 +293,7 @@ class TestStructuredOutputManager:
                 {
                     "time": "2024-01-01 12:00",
                     "category": "大户动向",
-                    "weight_score": 85,
+                    "surprise_score": 85,
                     "title": "测试1",
                     "body": "内容1",
                     "source": "https://example.com/1",
@@ -301,7 +301,7 @@ class TestStructuredOutputManager:
                 {
                     "time": "2024-01-01 13:00",
                     "category": "安全事件",
-                    "weight_score": 95,
+                    "surprise_score": 95,
                     "title": "测试2",
                     "body": "内容2",
                     "source": "https://example.com/2",
@@ -332,7 +332,7 @@ class TestStructuredOutputManager:
                 {
                     "time": "2024-01-01 12:00",
                     "category": "大户动向",
-                    "weight_score": 150,  # 超出范围
+                    "surprise_score": 150,  # 超出范围
                     "title": "测试",
                     "body": "测试",
                     "body": "测试",
@@ -352,7 +352,7 @@ class TestStructuredOutputManager:
 
         assert "time" in example
         assert "category" in example
-        assert "weight_score" in example
+        assert "surprise_score" in example
         assert "title" in example
         assert "body" in example
         assert "source" in example
@@ -377,7 +377,7 @@ class TestStructuredOutputManager:
 {
     "time": "2024-01-01 12:00",
     "category": "测试",
-    "weight_score": 50,
+    "surprise_score": 50,
     "title": "测试",
     "body": "测试内容",
     "source": "https://example.com"
@@ -397,7 +397,7 @@ class TestStructuredOutputManager:
 {
     "time": "2024-01-01 12:00",
     "category": "测试2",
-    "weight_score": 60,
+    "surprise_score": 60,
     "title": "测试2",
     "body": "内容2",
     "source": "https://example.com"
@@ -420,7 +420,7 @@ class TestStructuredOutputManager:
 {
     "time": "2024-01-01 12:00",
     "category": "大户动向",
-    "weight_score": 85,
+    "surprise_score": 85,
     "title": "测试标题",
     "body": "测试内容",
     "source": "https://example.com/news"
@@ -463,7 +463,7 @@ class TestStructuredOutputManager:
 
         assert "time" in instruction
         assert "category" in instruction
-        assert "weight_score" in instruction
+        assert "surprise_score" in instruction
         assert "title" in instruction
         assert "body" in instruction
         assert "source" in instruction
@@ -534,7 +534,7 @@ class TestDeepSeekWebSearch:
                 {
                     "time": "Wed, 25 Mar 2026 17:36:34 +0800",
                     "category": "BlackSwan",
-                    "weight_score": 78,
+                    "surprise_score": 78,
                     "title": "标题",
                     "body": "正文",
                     "source": ["https://example.com", "https://example.com/detail"],
@@ -613,7 +613,7 @@ class TestKimiIntegration:
                 {
                     "time": "Wed, 25 Mar 2026 17:36:34 +0800",
                     "category": "BlackSwan",
-                    "weight_score": 78,
+                    "surprise_score": 78,
                     "title": "标题",
                     "body": "正文",
                     "source": ["https://example.com", "https://example.com/detail"],
@@ -738,7 +738,7 @@ class TestKimiIntegration:
 {
     "time": "2024-01-01 12:00",
     "category": "测试",
-    "weight_score": 50,
+    "surprise_score": 50,
     "title": "测试标题",
     "body": "测试内容",
     "source": "https://example.com"
@@ -787,7 +787,7 @@ class TestKimiIntegration:
 {
     "time": "2024-01-01 12:00",
     "category": "大户动向",
-    "weight_score": 85,
+    "surprise_score": 85,
     "title": "测试标题",
     "body": "测试内容",
     "source": "https://example.com/news"
@@ -815,7 +815,7 @@ class TestKimiIntegration:
         {
             "time": "2024-01-01 12:00",
             "category": "大户动向",
-            "weight_score": 85,
+            "surprise_score": 85,
             "title": "测试1",
             "body": "内容1",
             "source": "https://example.com/1"
@@ -862,7 +862,7 @@ class TestKimiIntegration:
   {
     "time": "Wed, 25 Mar 2026 17:36:34 +0800",
     "category": "BlackSwan",
-    "weight_score": 78,
+    "surprise_score": 78,
     "title": "标题",
     "body": "正文",
     "source": "https://example.com"
@@ -881,7 +881,7 @@ class TestKimiIntegration:
     def test_extract_json_from_raw_text_with_prefix_suffix(self):
         manager = StructuredOutputManager()
 
-        text = '说明：请看结果\n{"results":[{"time":"Mon, 15 Jan 2024 14:30:00 +0000","category":"Whale","weight_score":85,"title":"t","body":"b","source":"https://example.com"}]}\n附加说明'
+        text = '说明：请看结果\n{"results":[{"time":"Mon, 15 Jan 2024 14:30:00 +0000","category":"Whale","surprise_score":85,"title":"t","body":"b","source":"https://example.com"}]}\n附加说明'
         extracted = manager._extract_json_from_raw_text(text)
 
         assert extracted is not None
@@ -893,7 +893,7 @@ class TestKimiIntegration:
         manager = StructuredOutputManager()
 
         response = """说明文字 {"note":"not analysis payload"}
-{"results":[{"time":"Mon, 15 Jan 2024 14:30:00 +0000","category":"Whale","weight_score":85,"title":"t","body":"b","source":"https://example.com"}]}
+{"results":[{"time":"Mon, 15 Jan 2024 14:30:00 +0000","category":"Whale","surprise_score":85,"title":"t","body":"b","source":"https://example.com"}]}
 """
 
         result = manager.handle_malformed_response(response, batch_mode=True)
@@ -917,7 +917,7 @@ class TestKimiIntegration:
 {
     "time": "2024-01-01 12:00",
     "category": "测试",
-    "weight_score": 50,
+    "surprise_score": 50,
     "title": "测试",
     "body": "测试",
     "body": "测试",
@@ -971,7 +971,7 @@ class TestOpenCodeGoIntegration:
                 {
                     "time": "Wed, 25 Mar 2026 17:36:34 +0800",
                     "category": "BlackSwan",
-                    "weight_score": 78,
+                    "surprise_score": 78,
                     "title": "标题",
                     "body": "正文",
                     "source": ["https://example.com"],
