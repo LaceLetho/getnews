@@ -11,6 +11,8 @@ import aiohttp
 # Configure pytest-asyncio
 pytest_plugins = ("pytest_asyncio",)
 
+from datetime import datetime, timezone
+
 from crypto_news_analyzer.reporters import (
     TelegramSender,
     TelegramSenderSync,
@@ -18,6 +20,10 @@ from crypto_news_analyzer.reporters import (
     SendResult,
     create_telegram_config,
     validate_telegram_credentials,
+)
+from crypto_news_analyzer.reporters.telegram_sender import (
+    build_report_document_filename,
+    build_report_document_form,
 )
 
 
@@ -304,6 +310,103 @@ class TestTelegramSender:
             result.error_message or ""
         )
 
+    def test_report_document_filename_uses_utc8(self):
+        moment = datetime(2026, 12, 18, 11, 56, tzinfo=timezone.utc)
+        assert build_report_document_filename(moment) == "crypto_news_report_20261218_1956.md"
+
+    def test_report_document_form_contains_full_markdown(self):
+        report = "# 标题\n\n完整正文"
+        form = build_report_document_form("@chat", report, "crypto_news_report_20261218_1956.md")
+        fields = _form_field_map(form)
+
+        assert fields["chat_id"]["value"] == "@chat"
+        assert fields["caption"]["value"] == "新闻分析报告"
+        assert fields["document"]["value"] == report.encode("utf-8")
+        assert fields["document"]["filename"] == "crypto_news_report_20261218_1956.md"
+        assert "parse_mode" not in fields
+
+    @pytest.mark.asyncio
+    async def test_send_report_attaches_full_markdown_after_text(self):
+        report = "\n".join(f"第{index}行完整报告内容" for index in range(80))
+        self.sender.config.max_message_length = 200
+        self.sender.validate_configuration = AsyncMock(return_value=SendResult(success=True))
+        self.sender._send_message_part = AsyncMock(
+            return_value=SendResult(success=True, message_id=1)
+        )
+        posts = []
+
+        def _post(url, data=None, **kwargs):
+            posts.append({"url": url, "data": data})
+            response = AsyncMock()
+            response.json = AsyncMock(return_value={"ok": True, "result": {"message_id": 9}})
+            context = AsyncMock()
+            context.__aenter__.return_value = response
+            return context
+
+        self.sender._session = Mock()
+        self.sender._session.post = _post
+
+        result = await self.sender.send_report(report, attach_document=True)
+
+        assert result.success is True
+        assert result.document_sent is True
+        assert result.document_error is None
+        assert self.sender._send_message_part.await_count > 1
+        assert len(posts) == 1
+        assert posts[0]["url"].endswith("/sendDocument")
+        fields = _form_field_map(posts[0]["data"])
+        assert fields["document"]["value"] == report.encode("utf-8")
+        assert fields["caption"]["value"] == "新闻分析报告"
+
+    @pytest.mark.asyncio
+    async def test_send_report_skips_document_by_default(self):
+        self.sender.validate_configuration = AsyncMock(return_value=SendResult(success=True))
+        self.sender._send_message_part = AsyncMock(
+            return_value=SendResult(success=True, message_id=1)
+        )
+        self.sender._send_report_document = AsyncMock()
+
+        result = await self.sender.send_report("只要文字")
+
+        assert result.success is True
+        assert result.document_sent is False
+        self.sender._send_report_document.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_document_failure_keeps_text_success_and_redacts_token(self, caplog):
+        token = self.config.bot_token
+        self.sender.config.retry_attempts = 1
+        self.sender.config.retry_delay = 0
+        self.sender.validate_configuration = AsyncMock(return_value=SendResult(success=True))
+        self.sender._send_message_part = AsyncMock(
+            return_value=SendResult(success=True, message_id=1)
+        )
+        self.sender._post_document = AsyncMock(
+            side_effect=aiohttp.ClientError(
+                f"POST https://api.telegram.org/bot{token}/sendDocument failed"
+            )
+        )
+
+        with caplog.at_level(logging.WARNING, logger=self.sender.logger.name):
+            result = await self.sender.send_report("# 报告", attach_document=True)
+
+        assert result.success is True
+        assert result.document_sent is False
+        assert result.document_error is not None
+        assert token not in result.document_error
+        assert token not in caplog.text
+        assert "bot[REDACTED]" in result.document_error
+
+
+def _form_field_map(form):
+    mapped = {}
+    for type_options, _headers, value in form._fields:
+        mapped[type_options["name"]] = {
+            "value": value,
+            "filename": type_options.get("filename"),
+        }
+    return mapped
+
 
 class TestTelegramSenderSync:
     """同步Telegram发送器测试类"""
@@ -342,9 +445,7 @@ class TestSendResult:
 
     def test_send_result_failure(self):
         """测试失败结果"""
-        result = SendResult(
-            success=False, error_message="发送失败", parts_sent=0, total_parts=1
-        )
+        result = SendResult(success=False, error_message="发送失败", parts_sent=0, total_parts=1)
 
         assert result.success is False
         assert result.message_id is None

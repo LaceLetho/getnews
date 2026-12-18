@@ -7,14 +7,17 @@ Telegram发送器
 import asyncio
 import logging
 import re
+from datetime import datetime
 from typing import List, Optional, Dict, Any
 from dataclasses import dataclass
 import aiohttp
 import time
 
+from ..utils.timezone_utils import UTC_PLUS_8, now_utc8
 
 TELEGRAM_BOT_URL_RE = re.compile(r"https://api\.telegram\.org/bot[^/\s]+")
 TELEGRAM_BOT_TOKEN_RE = re.compile(r"\b\d+:[A-Za-z0-9_-]+\b")
+REPORT_DOCUMENT_CAPTION = "新闻分析报告"
 
 
 @dataclass
@@ -39,6 +42,8 @@ class SendResult:
     error_message: Optional[str] = None
     parts_sent: int = 0
     total_parts: int = 0
+    document_sent: bool = False
+    document_error: Optional[str] = None
 
 
 class TelegramSender:
@@ -79,11 +84,12 @@ class TelegramSender:
         if self._session:
             await self._session.close()
 
-    async def send_report(self, report: str) -> SendResult:
+    async def send_report(self, report: str, attach_document: bool = False) -> SendResult:
         """发送报告
 
         Args:
             report: Markdown格式的报告内容
+            attach_document: 文字发送成功后是否再发送完整 Markdown 文件
 
         Returns:
             发送结果
@@ -137,13 +143,16 @@ class TelegramSender:
                 f"[TG] 发送完成: {sent_parts}/{len(message_parts)} 部分成功, 耗时 {elapsed_time:.1f}s"
             )
 
-            return SendResult(
+            result = SendResult(
                 success=success,
                 message_id=last_message_id,
                 error_message=None if success else "所有消息部分发送失败",
                 parts_sent=sent_parts,
                 total_parts=len(message_parts),
             )
+            if attach_document and success and report.strip():
+                await self._attach_report_document(result, report)
+            return result
 
         except Exception as e:
             elapsed_time = time.time() - start_time
@@ -152,6 +161,62 @@ class TelegramSender:
             self.logger.error(f"[Telegram报告发送]   - 总耗时: {elapsed_time:.2f} 秒")
             self.logger.info("=" * 60)
             return SendResult(success=False, error_message=error_msg)
+
+    async def _attach_report_document(self, result: SendResult, report: str) -> None:
+        """文字报告成功后补发完整 Markdown 文件。失败不改变文字发送结果。"""
+        try:
+            document_result = await self._send_report_document(report)
+        except Exception as exc:
+            result.document_sent = False
+            result.document_error = self._redact_sensitive_info(str(exc))
+            self.logger.error(f"[TG] 报告文件发送异常: {result.document_error}")
+            return
+
+        result.document_sent = document_result.success
+        if document_result.success:
+            return
+
+        result.document_error = document_result.error_message or "文件发送失败"
+        self.logger.error(f"[TG] 报告文件发送失败: {result.document_error}")
+
+    async def _send_report_document(self, report: str) -> SendResult:
+        """把完整报告作为 Markdown 文件发送到当前聊天。"""
+        filename = build_report_document_filename()
+        last_error = "文件发送失败"
+        retry_attempts = self.config.retry_attempts
+
+        for attempt in range(retry_attempts):
+            try:
+                response = await self._post_document(report, filename)
+                if response.get("ok"):
+                    message_id = response.get("result", {}).get("message_id")
+                    self.logger.info(f"[TG] 报告文件已发送: {filename}, message_id={message_id}")
+                    return SendResult(success=True, message_id=message_id)
+
+                last_error = str(response.get("description", "未知错误"))
+                self.logger.warning(
+                    f"[TG] 报告文件发送失败 (尝试 {attempt + 1}/{retry_attempts}): {last_error}"
+                )
+            except Exception as exc:
+                last_error = self._redact_sensitive_info(str(exc))
+                self.logger.warning(
+                    f"[TG] 报告文件发送异常 (尝试 {attempt + 1}/{retry_attempts}): {last_error}"
+                )
+
+            if attempt < retry_attempts - 1:
+                await asyncio.sleep(self.config.retry_delay * (2**attempt))
+
+        return SendResult(success=False, error_message=last_error)
+
+    async def _post_document(self, report: str, filename: str) -> Dict[str, Any]:
+        """调用 Telegram sendDocument。"""
+        if not self._session:
+            self._session = aiohttp.ClientSession()
+
+        url = f"{self.base_url}/sendDocument"
+        form = build_report_document_form(self.config.channel_id, report, filename)
+        async with self._session.post(url, data=form) as response:
+            return await response.json()
 
     async def _send_message_part(
         self,
@@ -520,11 +585,13 @@ class TelegramSenderSync:
         self.config = config
         self.sender = TelegramSender(config)
 
-    def send_report(self, report: str) -> SendResult:
+    def send_report(self, report: str, attach_document: bool = False) -> SendResult:
         """同步发送报告"""
-        return asyncio.run(self._send_report_async(report))
+        return asyncio.run(self._send_report_async(report, attach_document))
 
-    def send_report_to_chat(self, report: str, chat_id: str) -> SendResult:
+    def send_report_to_chat(
+        self, report: str, chat_id: str, attach_document: bool = False
+    ) -> SendResult:
         """
         同步发送报告到指定聊天
 
@@ -535,14 +602,16 @@ class TelegramSenderSync:
         Returns:
             发送结果
         """
-        return asyncio.run(self._send_report_to_chat_async(report, chat_id))
+        return asyncio.run(self._send_report_to_chat_async(report, chat_id, attach_document))
 
-    async def _send_report_async(self, report: str) -> SendResult:
+    async def _send_report_async(self, report: str, attach_document: bool = False) -> SendResult:
         """异步发送报告的内部方法"""
         async with self.sender:
-            return await self.sender.send_report(report)
+            return await self.sender.send_report(report, attach_document=attach_document)
 
-    async def _send_report_to_chat_async(self, report: str, chat_id: str) -> SendResult:
+    async def _send_report_to_chat_async(
+        self, report: str, chat_id: str, attach_document: bool = False
+    ) -> SendResult:
         """
         异步发送报告到指定聊天的内部方法
 
@@ -561,7 +630,7 @@ class TelegramSenderSync:
             self.sender.config.channel_id = chat_id
 
             async with self.sender:
-                return await self.sender.send_report(report)
+                return await self.sender.send_report(report, attach_document=attach_document)
         finally:
             # 恢复原始channel_id
             self.sender.config.channel_id = original_channel_id
@@ -577,6 +646,30 @@ class TelegramSenderSync:
 
 
 # 工具函数
+def build_report_document_filename(moment: Optional[datetime] = None) -> str:
+    """生成东八区时间戳的报告文件名。"""
+    current = now_utc8() if moment is None else moment
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=UTC_PLUS_8)
+    else:
+        current = current.astimezone(UTC_PLUS_8)
+    return current.strftime("crypto_news_report_%Y%m%d_%H%M.md")
+
+
+def build_report_document_form(chat_id: str, report: str, filename: str) -> aiohttp.FormData:
+    """构造 sendDocument 的 multipart 表单，说明文字不启用 Markdown。"""
+    form = aiohttp.FormData()
+    form.add_field("chat_id", chat_id)
+    form.add_field("caption", REPORT_DOCUMENT_CAPTION)
+    form.add_field(
+        "document",
+        report.encode("utf-8"),
+        filename=filename,
+        content_type="text/markdown",
+    )
+    return form
+
+
 def create_telegram_config(
     bot_token: str,
     channel_id: str,

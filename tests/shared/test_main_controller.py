@@ -743,6 +743,24 @@ class TestMainController:
         result = mock_controller._execute_sending_stage("Test report")
 
         assert result["success"] is True
+        mock_controller.telegram_sender.send_report.assert_called_once_with(
+            "Test report", attach_document=True
+        )
+
+    def test_sending_stage_to_chat_attaches_document(self, mock_controller):
+        """用户触发的报告发送时附带可下载文件"""
+        mock_send_result = Mock()
+        mock_send_result.success = True
+        mock_send_result.message_id = 12345
+
+        mock_controller.telegram_sender.send_report_to_chat.return_value = mock_send_result
+
+        result = mock_controller._execute_sending_stage("Test report", target_chat_id="chat_1")
+
+        assert result["success"] is True
+        mock_controller.telegram_sender.send_report_to_chat.assert_called_once_with(
+            "Test report", "chat_1", attach_document=True
+        )
 
     def test_sending_stage_no_telegram(self, mock_controller):
         """测试报告发送阶段 - 无Telegram配置"""

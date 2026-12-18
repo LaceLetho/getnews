@@ -1342,12 +1342,12 @@ class MainController:
                 # 用户触发的报告，发送到触发命令的聊天窗口
                 self.logger.info(f"发送报告到用户触发的聊天窗口: {target_chat_id}")
                 send_result = self.telegram_sender.send_report_to_chat(
-                    report_content, target_chat_id
+                    report_content, target_chat_id, attach_document=True
                 )
             else:
                 # 定时任务报告，发送到配置的频道
                 self.logger.info(f"发送报告到配置的频道: {self.telegram_sender.config.channel_id}")
-                send_result = self.telegram_sender.send_report(report_content)
+                send_result = self.telegram_sender.send_report(report_content, attach_document=True)
 
             if send_result.success:
                 self.logger.info(f"报告发送成功，消息ID: {send_result.message_id}")

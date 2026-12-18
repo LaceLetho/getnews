@@ -1673,7 +1673,7 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
                 )
 
                 send_result = self.execution_coordinator.telegram_sender.send_report_to_chat(
-                    report_content, chat_id
+                    report_content, chat_id, attach_document=True
                 )
 
                 if send_result.success:
@@ -1692,8 +1692,11 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
                         "✅ *分析完成*\n\n"
                         f"处理项目: {items_processed}\n"
                         f"分析范围: {window_text}\n"
-                        f"报告已发送。"
+                        "报告已发送。"
                     )
+                    document_error = getattr(send_result, "document_error", None)
+                    if isinstance(document_error, str) and document_error:
+                        notification += "\n文件发送失败。"
                 else:
                     self.logger.warning(f"报告发送失败: {send_result.error_message}")
                     notification = (

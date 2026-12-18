@@ -479,3 +479,80 @@ def test_analyze_command_still_available_in_public_analysis_runtime(monkeypatch)
 
     assert "🔍 开始分析" in response
     assert "最近 2 小时" in response
+
+
+def test_analyze_sends_report_with_downloadable_document():
+    coordinator = _CoordinatorStub(None)
+    coordinator._analyze_result = {
+        "success": True,
+        "report_content": "# report",
+        "items_processed": 3,
+        "execution_id": "exec_1",
+        "errors": [],
+    }
+    coordinator.telegram_sender.send_report_to_chat.return_value = Mock(
+        success=True,
+        error_message=None,
+        document_sent=True,
+        document_error=None,
+    )
+
+    handler = TelegramCommandHandler(
+        bot_token="token",
+        execution_coordinator=coordinator,
+        config=TelegramCommandConfig(),
+    )
+    handler._send_message_sync = lambda *args, **kwargs: None
+    handler._log_command_execution = lambda *args, **kwargs: None
+
+    handler._execute_analyze_and_notify(
+        user_id="1",
+        username="tester",
+        chat_id="chat_1",
+        hours=2,
+        window_description="最近 2 小时",
+    )
+
+    coordinator.telegram_sender.send_report_to_chat.assert_called_once_with(
+        "# report", "chat_1", attach_document=True
+    )
+
+
+def test_analyze_notifies_when_document_send_fails_but_keeps_success():
+    coordinator = _CoordinatorStub(None)
+    coordinator._analyze_result = {
+        "success": True,
+        "report_content": "# report",
+        "items_processed": 3,
+        "execution_id": "exec_1",
+        "errors": [],
+    }
+    coordinator.telegram_sender.send_report_to_chat.return_value = Mock(
+        success=True,
+        error_message=None,
+        document_sent=False,
+        document_error="upload failed",
+    )
+
+    sent_messages = []
+
+    handler = TelegramCommandHandler(
+        bot_token="token",
+        execution_coordinator=coordinator,
+        config=TelegramCommandConfig(),
+    )
+    handler._send_message_sync = lambda chat_id, message: sent_messages.append(message)
+    handler._log_command_execution = lambda *args, **kwargs: None
+
+    handler._execute_analyze_and_notify(
+        user_id="1",
+        username="tester",
+        chat_id="chat_1",
+        hours=2,
+        window_description="最近 2 小时",
+    )
+
+    assert sent_messages
+    assert "报告已发送。" in sent_messages[-1]
+    assert "文件发送失败。" in sent_messages[-1]
+    coordinator._record_manual_analysis_success.assert_called_once()
