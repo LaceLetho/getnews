@@ -36,7 +36,7 @@ from .domain.models import DataSource, IngestionJob, IngestionJobStatus
 from .storage.cache_manager import RECIPIENT_CACHE_LOOKBACK_HOURS
 from .storage.data_manager import DataManager
 from .crawlers.data_source_factory import get_data_source_factory
-from .analyzers.llm_analyzer import LLMAnalyzer
+from .analyzers.llm_analyzer import LLMAnalyzer, sort_content_items_oldest_first
 from .reporters.report_generator import ReportGenerator, create_analyzed_data
 from .reporters.telegram_sender import TelegramSenderSync, create_telegram_config
 from .models import (
@@ -1225,6 +1225,8 @@ class MainController:
                 self.logger.info("没有内容需要分析")
                 result["success"] = True
                 return result
+
+            all_content_items = sort_content_items_oldest_first(all_content_items)
 
             # 获取最小超出预期阈值
             llm_config = self.config_manager.config_data.get("llm_config", {})

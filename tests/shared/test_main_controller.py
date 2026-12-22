@@ -687,6 +687,7 @@ class TestMainController:
         content_items = [Mock(spec=ContentItem) for _ in range(3)]
         for i, item in enumerate(content_items):
             item.id = f"item_{i}"
+            item.publish_time = datetime(2024, 1, 1, 12, i)
 
         # 模拟数据管理器返回内容项
         mock_controller.content_repository.get_recent_content_items.return_value = content_items

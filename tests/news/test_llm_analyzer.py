@@ -646,6 +646,63 @@ class TestLLMAnalyzer:
         for title in titles:
             assert title in joined
 
+    def test_analyze_content_batch_sends_items_from_oldest_to_newest(self):
+        """分批请求 LLM 时，原始消息按发布时间从旧到新发送。"""
+        analyzer = LLMAnalyzer(mock_mode=False, batch_size=2, market_summary_enabled=False)
+        analyzer.client = Mock()
+        analyzer._log_final_prompt = Mock()
+        analyzer._log_llm_response = Mock()
+
+        items = [
+            ContentItem(
+                id="newest",
+                title="最新消息",
+                content="最新消息正文",
+                url="https://example.com/newest",
+                publish_time=datetime(2024, 1, 1, 14, 0),
+                source_name="测试源",
+                source_type="rss",
+            ),
+            ContentItem(
+                id="middle",
+                title="中间消息",
+                content="中间消息正文",
+                url="https://example.com/middle",
+                publish_time=datetime(2024, 1, 1, 13, 0),
+                source_name="测试源",
+                source_type="rss",
+            ),
+            ContentItem(
+                id="oldest",
+                title="最旧消息",
+                content="最旧消息正文",
+                url="https://example.com/oldest",
+                publish_time=datetime(2024, 1, 1, 12, 0),
+                source_name="测试源",
+                source_type="rss",
+            ),
+        ]
+        captured_user_prompts = []
+
+        def capture_and_return(*args, **kwargs):
+            captured_user_prompts.append(kwargs["messages"][1]["content"])
+            return BatchAnalysisResult(results=[])
+
+        analyzer.structured_output_manager.force_structured_response = Mock(
+            side_effect=capture_and_return
+        )
+
+        analyzer.analyze_content_batch(items)
+
+        assert len(captured_user_prompts) == 2
+        first_prompt = captured_user_prompts[0]
+        second_prompt = captured_user_prompts[1]
+        assert first_prompt.index("最旧消息") < first_prompt.index("中间消息")
+        assert "最新消息" not in first_prompt
+        assert "最新消息" in second_prompt
+        assert "最旧消息" not in second_prompt
+        assert "中间消息" not in second_prompt
+
     def test_format_user_prompt_for_logging_extracts_message_from_json(self):
         analyzer = LLMAnalyzer(mock_mode=True)
 

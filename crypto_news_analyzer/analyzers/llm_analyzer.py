@@ -16,7 +16,7 @@ import os
 import re
 from dataclasses import replace
 from typing import List, Dict, Any, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from ..config.llm_registry import (
@@ -49,6 +49,21 @@ _INPUT_TOO_LONG_PATTERN = re.compile(
     r"input too long|maximum context length",
     re.IGNORECASE,
 )
+
+
+def _publish_time_sort_key(item: ContentItem) -> datetime:
+    """把发布时间归一成可比较的 UTC naive datetime，供从旧到新排序。"""
+    publish_time = item.publish_time
+    if publish_time.tzinfo is None:
+        return publish_time
+    return publish_time.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def sort_content_items_oldest_first(items: List[ContentItem]) -> List[ContentItem]:
+    """按发布时间从旧到新排列内容项，相同时间保持原有相对顺序。"""
+    return sorted(items, key=_publish_time_sort_key)
+
+
 _INPUT_LIMIT_PATTERN = re.compile(
     r"exceeds max (\d+) tokens|maximum context length is (\d+)",
     re.IGNORECASE,
@@ -281,6 +296,8 @@ class LLMAnalyzer:
         if not items:
             self.logger.info("没有内容需要分析")
             return []
+
+        items = sort_content_items_oldest_first(items)
 
         try:
             market_snapshot: Optional[MarketSnapshot] = None
