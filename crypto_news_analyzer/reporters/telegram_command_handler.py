@@ -1645,6 +1645,7 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
             if success:
                 items_processed = result.get("items_processed", 0)
                 report_content = result.get("report_content", "")
+                document_content = result.get("document_content")
 
                 if not report_content and items_processed == 0:
                     self.logger.info(f"分析成功但无新内容: chat_id={chat_id}, 时间窗口={hours}小时")
@@ -1673,7 +1674,10 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
                 )
 
                 send_result = self.execution_coordinator.telegram_sender.send_report_to_chat(
-                    report_content, chat_id, attach_document=True
+                    report_content,
+                    chat_id,
+                    attach_document=True,
+                    document_content=document_content,
                 )
 
                 if send_result.success:

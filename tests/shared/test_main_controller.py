@@ -725,6 +725,9 @@ class TestMainController:
         mock_controller.report_generator.generate_telegram_report.return_value = (
             "Test report content"
         )
+        mock_controller.report_generator.generate_document_report.return_value = (
+            "Test document content"
+        )
 
         result = mock_controller._execute_reporting_stage(
             categorized_items, analysis_results, Mock(), 24
@@ -732,6 +735,7 @@ class TestMainController:
 
         assert result["success"] is True
         assert result["report_content"] == "Test report content"
+        assert result["document_content"] == "Test document content"
 
     def test_sending_stage_success(self, mock_controller):
         """测试报告发送阶段成功"""
@@ -741,11 +745,13 @@ class TestMainController:
 
         mock_controller.telegram_sender.send_report.return_value = mock_send_result
 
-        result = mock_controller._execute_sending_stage("Test report")
+        result = mock_controller._execute_sending_stage(
+            "Test report", document_content="Test document"
+        )
 
         assert result["success"] is True
         mock_controller.telegram_sender.send_report.assert_called_once_with(
-            "Test report", attach_document=True
+            "Test report", attach_document=True, document_content="Test document"
         )
 
     def test_sending_stage_to_chat_attaches_document(self, mock_controller):
@@ -756,11 +762,13 @@ class TestMainController:
 
         mock_controller.telegram_sender.send_report_to_chat.return_value = mock_send_result
 
-        result = mock_controller._execute_sending_stage("Test report", target_chat_id="chat_1")
+        result = mock_controller._execute_sending_stage(
+            "Test report", target_chat_id="chat_1", document_content="Test document"
+        )
 
         assert result["success"] is True
         mock_controller.telegram_sender.send_report_to_chat.assert_called_once_with(
-            "Test report", "chat_1", attach_document=True
+            "Test report", "chat_1", attach_document=True, document_content="Test document"
         )
 
     def test_sending_stage_no_telegram(self, mock_controller):

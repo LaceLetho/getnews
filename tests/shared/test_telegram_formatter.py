@@ -335,41 +335,72 @@ class TestComplexFormatting:
         """测试格式化消息项"""
         formatter = TelegramFormatter()
         result = formatter.format_message_item(
-            time="Mon, 21 Dec 2026 08:02:00 +0000",
+            time="2024-01-01 12:00",
             category="市场动态",
             surprise_score=80,
             title="比特币价格突破新高",
             body="比特币价格突破新高",
             source_url="https://example.com/news/123",
         )
+        assert "2024-01-01 12:00" in result
+        assert "80" in result
         assert "比特币价格突破新高" in result
-        assert "12月21日16:02|example" in result
-        assert "80" not in result
-        assert "https://example.com/news/123" not in result
-        assert "](" not in result
+        assert "example.com" in result  # 域名作为链接文本
+        assert "https://example.com/news/123" in result  # URL在链接中
 
-    def test_format_message_item_omits_surprise_score(self):
-        """报告条目不展示 surprise_score。"""
+    def test_format_message_item_high_score(self):
+        """测试高分消息项"""
         formatter = TelegramFormatter()
         result = formatter.format_message_item(
-            time="Mon, 21 Dec 2026 08:02:00 +0000",
+            time="2024-01-01",
             category="重要",
             surprise_score=100,
-            title="测试标题",
-            body="测试正文",
+            title="测试",
+            body="测试",
             source_url="https://test.com",
         )
-        footer = result.strip().split("\n")[-1]
-        assert footer == "12月21日16:02|test"
-        assert "100" not in footer
+        # 验证包含评分
+        assert "100" in result
+        assert "test.com" in result
 
-    def test_format_message_item_collapses_duplicate_source_names(self):
-        """同一来源的多条链接只保留一次来源名称。"""
+    def test_format_message_item_low_score(self):
+        """测试低分消息项"""
         formatter = TelegramFormatter()
         result = formatter.format_message_item(
-            time="Mon, 21 Dec 2026 08:02:00 +0000",
+            time="2024-01-01",
+            category="普通",
+            surprise_score=10,
+            title="测试",
+            body="测试",
+            source_url="https://test.com",
+        )
+        # 验证包含评分
+        assert "10" in result
+        assert "test.com" in result
+
+    def test_format_message_item_shows_every_source_url(self):
+        formatter = TelegramFormatter()
+        result = formatter.format_message_item(
+            time="2024-01-01 12:00",
             category="市场动态",
-            surprise_score=60,
+            surprise_score=80,
+            title="合并报道",
+            body="合并报道",
+            source_url=[
+                "https://example.com/news/1",
+                "https://cointelegraph.com/news/2",
+            ],
+        )
+        assert "https://example.com/news/1" in result
+        assert "https://cointelegraph.com/news/2" in result
+        assert "example.com" in result
+        assert "cointelegraph.com" in result
+
+    def test_format_document_message_item_omits_score_and_url(self):
+        """下载文件条目只保留时间和来源名称。"""
+        formatter = TelegramFormatter()
+        result = formatter.format_document_message_item(
+            time="Mon, 21 Dec 2026 08:02:00 +0000",
             title="合并报道",
             body="合并报道",
             source_url=[
@@ -379,17 +410,14 @@ class TestComplexFormatting:
         )
         footer = result.strip().split("\n")[-1]
         assert footer == "12月21日16:02|@solidintel_x"
-        assert "60" not in footer
+        assert "60" not in result
         assert "https://" not in result
         assert "](" not in result
 
-    def test_format_message_item_keeps_distinct_source_names(self):
-        """不同来源名称都保留，但不带 URL。"""
+    def test_format_document_message_item_keeps_distinct_source_names(self):
         formatter = TelegramFormatter()
-        result = formatter.format_message_item(
+        result = formatter.format_document_message_item(
             time="Mon, 21 Dec 2026 08:02:00 +0000",
-            category="市场动态",
-            surprise_score=80,
             title="合并报道",
             body="合并报道",
             source_url=[

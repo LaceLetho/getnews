@@ -486,6 +486,7 @@ def test_analyze_sends_report_with_downloadable_document():
     coordinator._analyze_result = {
         "success": True,
         "report_content": "# report",
+        "document_content": "12月21日16:02|example",
         "items_processed": 3,
         "execution_id": "exec_1",
         "errors": [],
@@ -514,7 +515,7 @@ def test_analyze_sends_report_with_downloadable_document():
     )
 
     coordinator.telegram_sender.send_report_to_chat.assert_called_once_with(
-        "# report", "chat_1", attach_document=True
+        "# report", "chat_1", attach_document=True, document_content="12月21日16:02|example"
     )
 
 

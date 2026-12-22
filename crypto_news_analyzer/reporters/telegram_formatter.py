@@ -481,21 +481,59 @@ class TelegramFormatter:
         """格式化单条消息项
 
         根据需求7.6和7.7实现消息格式化：
-        - 保留标题、正文、时间和来源名称
-        - 不展示 surprise_score 和来源 URL
-        - 同一来源名称只保留一次
-        - 将 RFC 2822 格式时间转换为东八区「月日时分」
+        - 包含大模型返回的所有字段（time、category、surprise_score、title、body、source）
+        - 将 source 中的每个 URL 格式化为 Telegram 超链接
+        - 将 RFC 2822 格式时间转换为东八区显示
 
         Args:
             time: 时间（RFC 2822格式字符串，如 "Mon, 15 Jan 2024 14:30:00 +0000"）
             category: 分类
-            surprise_score: 超出预期程度，0-100（保留参数以兼容调用方，报告中不展示）
+            surprise_score: 超出预期程度，0-100
             title: 标题
             body: 正文
             source_url: 来源 URL，或这条结果的全部来源 URL
 
         Returns:
             格式化后的消息项
+        """
+        from ..utils.timezone_utils import format_rfc2822_to_utc8_string
+
+        simplified_time = format_rfc2822_to_utc8_string(time, "%H:%M")
+        source_urls = [source_url] if isinstance(source_url, str) else list(source_url)
+        source_links = [
+            self.format_hyperlink(self.extract_brand_name(url, "来源"), url) for url in source_urls
+        ]
+
+        message = (
+            f"*{self.escape_special_characters(title)}*\n{self.escape_special_characters(body)}\n"
+        )
+        message += (
+            f"{self.escape_special_characters(simplified_time)} | {surprise_score} | "
+            f"{' | '.join(source_links)}"
+        )
+
+        return message
+
+    def format_document_message_item(
+        self,
+        time: str,
+        title: str,
+        body: str,
+        source_url: Union[str, List[str]],
+    ) -> str:
+        """格式化下载文件中的单条消息。
+
+        只保留标题、正文、时间和来源名称，不展示 surprise_score 和 URL。
+        同一来源名称只保留一次。
+
+        Args:
+            time: 时间字符串
+            title: 标题
+            body: 正文
+            source_url: 来源 URL，或这条结果的全部来源 URL
+
+        Returns:
+            格式化后的文件消息项
         """
         from ..utils.timezone_utils import format_news_item_time
 

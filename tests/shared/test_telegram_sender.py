@@ -359,6 +359,39 @@ class TestTelegramSender:
         assert fields["caption"]["value"] == "新闻分析报告"
 
     @pytest.mark.asyncio
+    async def test_send_report_attaches_separate_document_content(self):
+        chat_report = "16:02 | 60 | [来源](https://example.com/news/1)"
+        document = "12月21日16:02|example"
+        self.sender.validate_configuration = AsyncMock(return_value=SendResult(success=True))
+        self.sender._send_message_part = AsyncMock(
+            return_value=SendResult(success=True, message_id=1)
+        )
+        posts = []
+
+        def _post(url, data=None, **kwargs):
+            posts.append({"url": url, "data": data})
+            response = AsyncMock()
+            response.json = AsyncMock(return_value={"ok": True, "result": {"message_id": 9}})
+            context = AsyncMock()
+            context.__aenter__.return_value = response
+            return context
+
+        self.sender._session = Mock()
+        self.sender._session.post = _post
+
+        result = await self.sender.send_report(
+            chat_report, attach_document=True, document_content=document
+        )
+
+        assert result.success is True
+        assert result.document_sent is True
+        self.sender._send_message_part.assert_awaited()
+        sent_text = self.sender._send_message_part.await_args.args[0]
+        assert sent_text == chat_report
+        fields = _form_field_map(posts[0]["data"])
+        assert fields["document"]["value"] == document.encode("utf-8")
+
+    @pytest.mark.asyncio
     async def test_send_report_skips_document_by_default(self):
         self.sender.validate_configuration = AsyncMock(return_value=SendResult(success=True))
         self.sender._send_message_part = AsyncMock(

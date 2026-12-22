@@ -106,9 +106,40 @@ class ReportGenerator:
         category_sections = self.generate_dynamic_category_sections(data.categorized_items)
         report_sections.extend(category_sections)
 
+        return self._finalize_report(report_sections, data.model_info)
+
+    def generate_document_report(self, data: AnalyzedData, status: CrawlStatus) -> str:
+        """
+        生成发给用户下载的 Markdown 文件内容。
+
+        文件保留分类、标题、正文、时间和来源名称，不包含 surprise_score 和 URL。
+
+        Args:
+            data: 分析后的数据
+            status: 爬取状态信息（保留参数以保持向后兼容，但不再使用）
+
+        Returns:
+            下载文件用的报告文本
+        """
+        self.logger.info("开始生成下载用Markdown报告")
+
+        report_sections = []
+        header = self.generate_report_header(data.time_window_hours, data.start_time, data.end_time)
+        report_sections.append(header)
+
+        category_sections = self.generate_dynamic_category_sections(
+            data.categorized_items, for_document=True
+        )
+        report_sections.extend(category_sections)
+
+        return self._finalize_report(report_sections, data.model_info)
+
+    def _finalize_report(self, report_sections: List[str], model_info: Optional[str]) -> str:
+        """合并报告章节并做展示优化。"""
+
         # 4. 添加模型信息说明
-        if data.model_info:
-            model_section = self._generate_model_info_section(data.model_info)
+        if model_info:
+            model_section = self._generate_model_info_section(model_info)
             report_sections.append(model_section)
 
         # 合并所有部分
@@ -211,7 +242,9 @@ class ReportGenerator:
         return section_title + "\n".join(status_lines)
 
     def generate_dynamic_category_sections(
-        self, categorized_items: Dict[str, List[StructuredAnalysisResult]]
+        self,
+        categorized_items: Dict[str, List[StructuredAnalysisResult]],
+        for_document: bool = False,
     ) -> List[str]:
         """
         生成动态分类内容部分
@@ -223,6 +256,7 @@ class ReportGenerator:
 
         Args:
             categorized_items: 按分类组织的分析结果
+            for_document: 是否生成下载文件格式
 
         Returns:
             分类章节列表
@@ -247,25 +281,31 @@ class ReportGenerator:
 
         for category_name, items in sorted_categories:
             if items or not self.omit_empty_categories:
-                section = self.generate_category_section(category_name, items)
+                section = self.generate_category_section(
+                    category_name, items, for_document=for_document
+                )
                 sections.append(section)
 
         return sections
 
     def generate_category_section(
-        self, category_name: str, items: List[StructuredAnalysisResult]
+        self,
+        category_name: str,
+        items: List[StructuredAnalysisResult],
+        for_document: bool = False,
     ) -> str:
         """
         生成单个分类章节
 
         根据需求7.6、7.7、7.14实现分类章节格式化：
-        - 保留分类、标题、正文、时间和来源名称
-        - 不展示 surprise_score 和来源 URL
+        - 聊天报告包含 time、surprise_score、title、body、source 超链接
+        - 下载文件只保留分类、标题、正文、时间和来源名称
         - 使用适当的Telegram格式化标记
 
         Args:
             category_name: 分类名称（可能是英文key或中文名称）
             items: 该分类下的分析结果列表
+            for_document: 是否生成下载文件格式
 
         Returns:
             格式化后的分类章节
@@ -288,7 +328,7 @@ class ReportGenerator:
         # 格式化每条消息
         message_items = []
         for i, item in enumerate(items, 1):
-            formatted_item = self.format_message_item(item, i)
+            formatted_item = self.format_message_item(item, i, for_document=for_document)
             message_items.append(formatted_item)
 
         # 合并
@@ -296,30 +336,40 @@ class ReportGenerator:
 
         return section_content
 
-    def format_message_item(self, item: StructuredAnalysisResult, index: int) -> str:
+    def format_message_item(
+        self, item: StructuredAnalysisResult, index: int, for_document: bool = False
+    ) -> str:
         """
         格式化单条消息项
 
         根据需求7.6和7.7实现消息格式化：
-        - 保留标题、正文、时间和来源名称
-        - 不展示 surprise_score 和来源 URL
+        - 聊天报告包含所有必需字段，并把 source URL 转成超链接
+        - 下载文件只保留标题、正文、时间和来源名称
 
         Args:
             item: 结构化分析结果
             index: 消息序号
+            for_document: 是否生成下载文件格式
 
         Returns:
             格式化后的消息项
         """
-        # 使用formatter的format_message_item方法
-        formatted = self.formatter.format_message_item(
-            time=item.time,
-            category=item.category,
-            surprise_score=item.surprise_score,
-            title=item.title,
-            body=item.body,
-            source_url=item.source,
-        )
+        if for_document:
+            formatted = self.formatter.format_document_message_item(
+                time=item.time,
+                title=item.title,
+                body=item.body,
+                source_url=item.source,
+            )
+        else:
+            formatted = self.formatter.format_message_item(
+                time=item.time,
+                category=item.category,
+                surprise_score=item.surprise_score,
+                title=item.title,
+                body=item.body,
+                source_url=item.source,
+            )
 
         # 添加序号
         formatted_with_index = f"\n{index}. {formatted}\n"

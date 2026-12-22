@@ -84,12 +84,18 @@ class TelegramSender:
         if self._session:
             await self._session.close()
 
-    async def send_report(self, report: str, attach_document: bool = False) -> SendResult:
+    async def send_report(
+        self,
+        report: str,
+        attach_document: bool = False,
+        document_content: Optional[str] = None,
+    ) -> SendResult:
         """发送报告
 
         Args:
             report: Markdown格式的报告内容
             attach_document: 文字发送成功后是否再发送完整 Markdown 文件
+            document_content: 下载文件内容；未提供时回退为聊天报告原文
 
         Returns:
             发送结果
@@ -151,7 +157,8 @@ class TelegramSender:
                 total_parts=len(message_parts),
             )
             if attach_document and success and report.strip():
-                await self._attach_report_document(result, report)
+                file_content = document_content if document_content is not None else report
+                await self._attach_report_document(result, file_content)
             return result
 
         except Exception as e:
@@ -585,12 +592,21 @@ class TelegramSenderSync:
         self.config = config
         self.sender = TelegramSender(config)
 
-    def send_report(self, report: str, attach_document: bool = False) -> SendResult:
+    def send_report(
+        self,
+        report: str,
+        attach_document: bool = False,
+        document_content: Optional[str] = None,
+    ) -> SendResult:
         """同步发送报告"""
-        return asyncio.run(self._send_report_async(report, attach_document))
+        return asyncio.run(self._send_report_async(report, attach_document, document_content))
 
     def send_report_to_chat(
-        self, report: str, chat_id: str, attach_document: bool = False
+        self,
+        report: str,
+        chat_id: str,
+        attach_document: bool = False,
+        document_content: Optional[str] = None,
     ) -> SendResult:
         """
         同步发送报告到指定聊天
@@ -602,15 +618,28 @@ class TelegramSenderSync:
         Returns:
             发送结果
         """
-        return asyncio.run(self._send_report_to_chat_async(report, chat_id, attach_document))
+        return asyncio.run(
+            self._send_report_to_chat_async(report, chat_id, attach_document, document_content)
+        )
 
-    async def _send_report_async(self, report: str, attach_document: bool = False) -> SendResult:
+    async def _send_report_async(
+        self,
+        report: str,
+        attach_document: bool = False,
+        document_content: Optional[str] = None,
+    ) -> SendResult:
         """异步发送报告的内部方法"""
         async with self.sender:
-            return await self.sender.send_report(report, attach_document=attach_document)
+            return await self.sender.send_report(
+                report, attach_document=attach_document, document_content=document_content
+            )
 
     async def _send_report_to_chat_async(
-        self, report: str, chat_id: str, attach_document: bool = False
+        self,
+        report: str,
+        chat_id: str,
+        attach_document: bool = False,
+        document_content: Optional[str] = None,
     ) -> SendResult:
         """
         异步发送报告到指定聊天的内部方法
@@ -630,7 +659,9 @@ class TelegramSenderSync:
             self.sender.config.channel_id = chat_id
 
             async with self.sender:
-                return await self.sender.send_report(report, attach_document=attach_document)
+                return await self.sender.send_report(
+                    report, attach_document=attach_document, document_content=document_content
+                )
         finally:
             # 恢复原始channel_id
             self.sender.config.channel_id = original_channel_id

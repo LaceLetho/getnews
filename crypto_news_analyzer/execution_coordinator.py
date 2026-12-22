@@ -981,6 +981,7 @@ class MainController:
                 return result
 
             report_content = report_result["report_content"]
+            document_content = report_result.get("document_content")
 
             # 阶段4: 报告发送
             self._update_execution_progress(0.9, "sending")
@@ -991,6 +992,7 @@ class MainController:
                 target_chat_id=trigger_chat_id,
                 categorized_items=categorized_items,
                 should_cache=not is_manual,
+                document_content=document_content,
             )
 
             # 更新结果
@@ -1279,7 +1281,7 @@ class MainController:
         time_window_hours: int,
     ) -> Dict[str, Any]:
         """执行报告生成阶段"""
-        result = {"success": False, "report_content": "", "errors": []}
+        result = {"success": False, "report_content": "", "document_content": "", "errors": []}
 
         try:
             # 获取模型信息
@@ -1293,12 +1295,21 @@ class MainController:
                 model_info=model_info,
             )
 
-            # 生成报告
+            # 生成聊天报告和下载文件
             report_content = self.report_generator.generate_telegram_report(
                 analyzed_data, crawl_status
             )
+            document_content = self.report_generator.generate_document_report(
+                analyzed_data, crawl_status
+            )
 
-            result.update({"success": True, "report_content": report_content})
+            result.update(
+                {
+                    "success": True,
+                    "report_content": report_content,
+                    "document_content": document_content,
+                }
+            )
 
         except Exception as e:
             error_msg = f"报告生成阶段失败: {str(e)}"
@@ -1313,6 +1324,7 @@ class MainController:
         target_chat_id: Optional[str] = None,
         categorized_items: Optional[Dict[str, List[Any]]] = None,
         should_cache: bool = True,
+        document_content: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         执行报告发送阶段
@@ -1320,10 +1332,11 @@ class MainController:
         需求17.9: 报告发送成功后调用cache_sent_messages
 
         Args:
-            report_content: 报告内容
+            report_content: 聊天报告内容
             target_chat_id: 目标聊天ID（如果提供，发送到该聊天；否则发送到TELEGRAM_CHANNEL_ID）
             categorized_items: 分类后的内容项（用于缓存）
             should_cache: 是否把本次报告写入全局已发送缓存
+            document_content: 下载文件内容；未提供时回退为聊天报告原文
 
         Returns:
             发送结果字典
@@ -1344,12 +1357,17 @@ class MainController:
                 # 用户触发的报告，发送到触发命令的聊天窗口
                 self.logger.info(f"发送报告到用户触发的聊天窗口: {target_chat_id}")
                 send_result = self.telegram_sender.send_report_to_chat(
-                    report_content, target_chat_id, attach_document=True
+                    report_content,
+                    target_chat_id,
+                    attach_document=True,
+                    document_content=document_content,
                 )
             else:
                 # 定时任务报告，发送到配置的频道
                 self.logger.info(f"发送报告到配置的频道: {self.telegram_sender.config.channel_id}")
-                send_result = self.telegram_sender.send_report(report_content, attach_document=True)
+                send_result = self.telegram_sender.send_report(
+                    report_content, attach_document=True, document_content=document_content
+                )
 
             if send_result.success:
                 self.logger.info(f"报告发送成功，消息ID: {send_result.message_id}")
@@ -2185,6 +2203,7 @@ class MainController:
         result = {
             "success": False,
             "report_content": "",
+            "document_content": "",
             "items_processed": 0,
             "execution_id": execution_id,
             "final_report_messages": [],
@@ -2261,6 +2280,7 @@ class MainController:
 
             result["success"] = True
             result["report_content"] = report_result["report_content"]
+            result["document_content"] = report_result.get("document_content", "")
             result["items_processed"] = len(content_items)
             result["final_report_messages"] = self._build_manual_report_messages(categorized_items)
 

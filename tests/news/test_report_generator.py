@@ -200,12 +200,15 @@ class TestReportGenerator:
         
         formatted = report_generator.format_message_item(item, 1)
         
-        # 验证包含标题、正文、时间和来源名称
-        assert "1月1日12:00|example" in formatted
+        # 验证包含所有必需字段
+        # 时间格式已简化为 MM-DD HH:MM（移除年份）
+        assert "01-01 12:00" in formatted
+        assert "85" in formatted
         assert "巨鲸" in formatted
-        assert "85" not in formatted
-        assert "https://example.com/news/1" not in formatted
-        assert "](" not in formatted
+        
+        # 验证包含超链接
+        assert "[" in formatted and "](" in formatted
+        assert "https://example.com/news/1" in formatted
     
     
     
@@ -229,6 +232,31 @@ class TestReportGenerator:
         
         # 验证报告不为空
         assert len(report) > 0
+
+    def test_generate_document_report_omits_score_and_url(
+        self,
+        report_generator,
+        sample_analyzed_data,
+        sample_crawl_status,
+    ):
+        """下载文件保留分类、标题、正文、时间和来源名称。"""
+        chat_report = report_generator.generate_telegram_report(
+            sample_analyzed_data,
+            sample_crawl_status,
+        )
+        document = report_generator.generate_document_report(
+            sample_analyzed_data,
+            sample_crawl_status,
+        )
+
+        assert "大户动向" in document
+        assert "巨鲸" in document
+        assert "1月1日12:00|example" in document
+        assert "https://example.com/news/1" not in document
+        assert "](" not in document
+        assert "85" not in document
+        assert "https://example.com/news/1" in chat_report
+        assert "85" in chat_report
     
     
     def test_handle_empty_categories(self, report_generator):
@@ -434,31 +462,37 @@ class TestReportGenerator:
         
         formatted = report_generator.format_message_item(item, 1)
         
-        # 验证只保留来源名称，不带 URL
-        assert "example" in formatted
-        assert "https://example.com/news/123" not in formatted
-        assert "](" not in formatted
+        # 验证Telegram超链接格式 [text](url)
+        assert "[" in formatted
+        assert "](" in formatted
+        assert "https://example.com/news/123)" in formatted
     
     def test_surprise_score_display(self, report_generator):
-        """报告条目不展示 surprise_score"""
-        test_cases = [20, 50, 80, 100]
+        """测试超出预期分数的显示"""
+        # 测试不同的评分
+        test_cases = [
+            (20, "⭐"),   # 低分：1颗星
+            (50, "⭐⭐"),  # 中分：2-3颗星
+            (80, "⭐⭐⭐⭐"),  # 高分：4颗星
+            (100, "⭐⭐⭐⭐⭐")  # 满分：5颗星
+        ]
         
-        for score in test_cases:
+        for score, expected_stars in test_cases:
             item = StructuredAnalysisResult(
                 time="2024-01-01 12:00",
                 category="测试",
                 surprise_score=score,
-                title="测试标题",
+                title="测试",
 
-                body="测试正文",
+                body="测试",
                 source="https://example.com/1"
             )
             
             formatted = report_generator.format_message_item(item, 1)
-            footer = formatted.strip().split("\n")[-1]
             
-            assert footer == "1月1日12:00|example"
-            assert str(score) not in footer
+            # 验证包含评分
+            assert str(score) in formatted
+            # 注意：当前实现不包含星星emoji，只显示数字评分
 
 
 class TestAnalyzedData:
@@ -543,6 +577,5 @@ class TestEdgeCases:
         
         formatted = generator.format_message_item(item, 1)
         
-        # 只保留来源名称，不带 URL
-        assert "example" in formatted
-        assert "https://example.com/news?id=123&category=crypto" not in formatted
+        # URL应该被正确包含
+        assert "https://example.com/news?id=123&category=crypto" in formatted
