@@ -259,8 +259,8 @@ class ReportGenerator:
         生成单个分类章节
 
         根据需求7.6、7.7、7.14实现分类章节格式化：
-        - 包含大模型返回的所有字段（time、category、surprise_score、title、body、source）
-        - 将source字段格式化为Telegram超链接形式
+        - 保留分类、标题、正文、时间和来源名称
+        - 不展示 surprise_score 和来源 URL
         - 使用适当的Telegram格式化标记
 
         Args:
@@ -301,8 +301,8 @@ class ReportGenerator:
         格式化单条消息项
 
         根据需求7.6和7.7实现消息格式化：
-        - 包含所有必需字段
-        - source 里的每个 URL 都转换为 Telegram 超链接
+        - 保留标题、正文、时间和来源名称
+        - 不展示 surprise_score 和来源 URL
 
         Args:
             item: 结构化分析结果

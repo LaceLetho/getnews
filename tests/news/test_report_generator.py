@@ -200,15 +200,12 @@ class TestReportGenerator:
         
         formatted = report_generator.format_message_item(item, 1)
         
-        # 验证包含所有必需字段
-        # 时间格式已简化为 MM-DD HH:MM（移除年份）
-        assert "01-01 12:00" in formatted
-        assert "85" in formatted
+        # 验证包含标题、正文、时间和来源名称
+        assert "1月1日12:00|example" in formatted
         assert "巨鲸" in formatted
-        
-        # 验证包含超链接
-        assert "[" in formatted and "](" in formatted
-        assert "https://example.com/news/1" in formatted
+        assert "85" not in formatted
+        assert "https://example.com/news/1" not in formatted
+        assert "](" not in formatted
     
     
     
@@ -437,37 +434,31 @@ class TestReportGenerator:
         
         formatted = report_generator.format_message_item(item, 1)
         
-        # 验证Telegram超链接格式 [text](url)
-        assert "[" in formatted
-        assert "](" in formatted
-        assert "https://example.com/news/123)" in formatted
+        # 验证只保留来源名称，不带 URL
+        assert "example" in formatted
+        assert "https://example.com/news/123" not in formatted
+        assert "](" not in formatted
     
     def test_surprise_score_display(self, report_generator):
-        """测试超出预期分数的显示"""
-        # 测试不同的评分
-        test_cases = [
-            (20, "⭐"),   # 低分：1颗星
-            (50, "⭐⭐"),  # 中分：2-3颗星
-            (80, "⭐⭐⭐⭐"),  # 高分：4颗星
-            (100, "⭐⭐⭐⭐⭐")  # 满分：5颗星
-        ]
+        """报告条目不展示 surprise_score"""
+        test_cases = [20, 50, 80, 100]
         
-        for score, expected_stars in test_cases:
+        for score in test_cases:
             item = StructuredAnalysisResult(
                 time="2024-01-01 12:00",
                 category="测试",
                 surprise_score=score,
-                title="测试",
+                title="测试标题",
 
-                body="测试",
+                body="测试正文",
                 source="https://example.com/1"
             )
             
             formatted = report_generator.format_message_item(item, 1)
+            footer = formatted.strip().split("\n")[-1]
             
-            # 验证包含评分
-            assert str(score) in formatted
-            # 注意：当前实现不包含星星emoji，只显示数字评分
+            assert footer == "1月1日12:00|example"
+            assert str(score) not in footer
 
 
 class TestAnalyzedData:
@@ -552,5 +543,6 @@ class TestEdgeCases:
         
         formatted = generator.format_message_item(item, 1)
         
-        # URL应该被正确包含
-        assert "https://example.com/news?id=123&category=crypto" in formatted
+        # 只保留来源名称，不带 URL
+        assert "example" in formatted
+        assert "https://example.com/news?id=123&category=crypto" not in formatted

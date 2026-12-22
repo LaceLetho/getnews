@@ -8,7 +8,6 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 from email.utils import parsedate_to_datetime
 
-
 # 东八区时区对象
 UTC_PLUS_8 = timezone(timedelta(hours=8))
 
@@ -42,10 +41,7 @@ def parse_rfc2822_to_utc8(time_str: str) -> Optional[datetime]:
         return None
 
 
-def format_rfc2822_to_utc8_string(
-    time_str: str,
-    format_str: str = "%m-%d %H:%M"
-) -> str:
+def format_rfc2822_to_utc8_string(time_str: str, format_str: str = "%m-%d %H:%M") -> str:
     """
     解析RFC 2822格式时间并格式化为东八区时间字符串
 
@@ -62,9 +58,31 @@ def format_rfc2822_to_utc8_string(
     return time_str
 
 
+def format_news_item_time(time_str: str) -> str:
+    """
+    将新闻条目时间格式化为东八区「月日时分」。
+
+    Args:
+        time_str: RFC 2822 时间，或常见的本地日期时间字符串
+
+    Returns:
+        形如「12月21日16:02」的时间；无法解析时返回原字符串
+    """
+    dt = parse_rfc2822_to_utc8(time_str)
+    if dt is None:
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+            try:
+                dt = datetime.strptime(time_str, fmt)
+                break
+            except ValueError:
+                continue
+    if dt is None:
+        return time_str
+    return f"{dt.month}月{dt.day}日{dt.strftime('%H:%M')}"
+
+
 def format_datetime_utc8(
-    dt: Optional[datetime] = None,
-    format_str: str = "%Y-%m-%d %H:%M:%S"
+    dt: Optional[datetime] = None, format_str: str = "%Y-%m-%d %H:%M:%S"
 ) -> str:
     """
     格式化datetime为东八区时间字符串

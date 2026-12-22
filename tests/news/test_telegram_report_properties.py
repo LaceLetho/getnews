@@ -248,7 +248,7 @@ class TestProperty12TelegramFormatCorrectness:
         """
         **功能: crypto-news-analyzer, 属性 12: Telegram格式适配正确性**
         
-        验证source字段被正确格式化为Telegram超链接 [text](url)
+        验证报告只保留来源名称，不带 URL 超链接
         """
         generator = ReportGenerator()
         
@@ -261,17 +261,13 @@ class TestProperty12TelegramFormatCorrectness:
         has_items = any(len(items) > 0 for items in analyzed_data.categorized_items.values())
         
         if has_items:
-            # 验证包含Telegram超链接格式 [text](url)
             hyperlink_pattern = r'\[.*?\]\(https?://.*?\)'
             matches = re.findall(hyperlink_pattern, report)
             
-            assert len(matches) > 0, \
-                "报告应包含至少一个Telegram格式的超链接"
-            
-            # 验证超链接格式正确
-            for match in matches:
-                assert match.startswith('[') and '](' in match and match.endswith(')'), \
-                    f"超链接格式不正确: {match}"
+            assert len(matches) == 0, \
+                "报告不应包含来源 URL 超链接"
+            assert "https://" not in report
+            assert "http://" not in report
     
     @given(
         analyzed_data=valid_analyzed_data(),
