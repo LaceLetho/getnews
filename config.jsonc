@@ -34,8 +34,8 @@
     // 新闻分析前是否调用 market model 获取市场快照，并写入 Current Market Context
     "market_summary_enabled": false,
     "analysis_prompt_path": "./prompts/analysis_prompt.md",
-    // 低于该超出预期分数的分析结果不会进入报告
-    "min_surprise_score": 58,
+    // 低于该超预期分数的分析结果不会进入报告
+    "min_surprise_score": 50,
     "cache_ttl_minutes": 240,
     "cached_messages_hours": 24,
     "enable_debug_logging": true
