@@ -1,0 +1,7 @@
+Part II Item 1A. Risk Factors
+
+We depend on a limited number of suppliers for GPUs and other critical components used in our data center products.
+
+Export controls and trade restrictions could reduce our ability to sell products in certain markets and delay customer deployments.
+
+Cybersecurity incidents could disrupt operations, expose confidential information, and harm our reputation with customers.

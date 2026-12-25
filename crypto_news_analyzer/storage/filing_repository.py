@@ -433,6 +433,32 @@ class FilingRepository:
         )
         return [self._serialize_filing(row) for row in rows]
 
+    def list_filings_for_ticker(
+        self,
+        ticker: str,
+        processing_status: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Return filings for one issuer, oldest first."""
+        if processing_status is None:
+            rows = self._fetchall(
+                """
+                SELECT * FROM sec_filings
+                WHERE ticker = ?
+                ORDER BY filed_at ASC, accession_number ASC
+                """,
+                (ticker.upper(),),
+            )
+        else:
+            rows = self._fetchall(
+                """
+                SELECT * FROM sec_filings
+                WHERE ticker = ? AND processing_status = ?
+                ORDER BY filed_at ASC, accession_number ASC
+                """,
+                (ticker.upper(), processing_status),
+            )
+        return [self._serialize_filing(row) for row in rows]
+
     def upsert_section(self, section: Dict[str, Any]) -> None:
         """Insert or replace one extracted filing section."""
         conflict = self._conflict_update(
@@ -866,6 +892,14 @@ class FilingRepository:
             "filed_at": self._dt_out(latest["filed_at"]),
             "metrics": [self._serialize_comparison(row) for row in rows],
         }
+
+    def get_risk_diff(self, current_accession: str) -> Optional[Dict[str, Any]]:
+        """Return the stored risk diff for one current accession."""
+        row = self._fetchone(
+            "SELECT * FROM risk_diffs WHERE current_accession = ?",
+            (current_accession,),
+        )
+        return None if row is None else self._serialize_risk_diff(row)
 
     def get_latest_risk_diff(self, ticker: str) -> Optional[Dict[str, Any]]:
         """Return the latest stored risk diff for one issuer."""
