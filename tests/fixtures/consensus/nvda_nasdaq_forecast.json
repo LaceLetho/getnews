@@ -1,0 +1,24 @@
+{
+  "data": {
+    "symbol": "nvda",
+    "quarterlyForecast": {
+      "rows": [
+        {
+          "fiscalEnd": "Jul 2026",
+          "consensusEPSForecast": 1.01,
+          "consensusRevenueForecast": 45000000000,
+          "noOfEstimates": 38
+        }
+      ]
+    },
+    "yearlyForecast": {
+      "rows": [
+        {
+          "fiscalEnd": "Jan 2027",
+          "consensusEPSForecast": 4.2,
+          "noOfEstimates": 40
+        }
+      ]
+    }
+  }
+}
