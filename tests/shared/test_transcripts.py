@@ -480,6 +480,46 @@ def test_non_earnings_forms_do_not_trigger_fetch(tmp_path: Path):
         data_manager.close()
 
 
+def test_equibles_daily_cap_is_enforced_per_page(tmp_path: Path):
+    data_manager, repository = _build_repository(tmp_path / "page_cap.db")
+    recorder = RecordingTransport(
+        _combined_handler(equibles=_equibles_handler, alphavantage=_av_handler)
+    )
+    try:
+        _enable_only(repository, ["NVDA"])
+        _insert_filing(
+            repository,
+            accession_number=NVDA_8K,
+            ticker="NVDA",
+            form_type="8-K",
+            filed_at="2026-05-20T20:00:00",
+            period_of_report="2026-04-26",
+            items=["2.02"],
+        )
+        for _ in range(99):
+            repository.record_transcript_source_request("equibles", NOW.date())
+        result = _fetcher(repository, recorder.transport()).fetch_missing_transcripts()
+        stored = repository.get_transcript("NVDA", 2027, 1)
+        equibles_requests = [
+            request for request in recorder.requests if request.url.host == "api.equibles.com"
+        ]
+        offsets = [
+            parse_qs(urlparse(str(request.url)).query).get("offset", ["0"])[0]
+            for request in equibles_requests
+        ]
+        assert result.fetched == 1
+        assert stored is not None
+        assert stored["source"] == "alphavantage"
+        assert stored["status"] == "available"
+        assert len(equibles_requests) == 1
+        assert offsets == ["0"]
+        assert repository.transcript_source_request_count("equibles", NOW.date()) == 100
+        assert repository.transcript_source_quota_hit("equibles", NOW.date())
+        assert any(request.url.host == "www.alphavantage.co" for request in recorder.requests)
+    finally:
+        data_manager.close()
+
+
 def test_unit_tests_do_not_call_live_transcript_apis(tmp_path: Path, monkeypatch):
     def blocked(*args, **kwargs):
         raise AssertionError("live HTTP is forbidden in transcript unit tests")

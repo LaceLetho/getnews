@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import os
 from datetime import date, datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import httpx
 
@@ -62,8 +62,13 @@ class EquiblesClient:
         ticker: str,
         fiscal_year: int,
         fiscal_quarter: int,
+        acquire_page: Optional[Callable[[], None]] = None,
     ) -> Dict[str, Any]:
-        """Return concatenated speaker turns for one fiscal quarter."""
+        """Return concatenated speaker turns for one fiscal quarter.
+
+        `acquire_page` runs before every page request so a caller can enforce
+        and record the daily cap one page at a time.
+        """
         if not self.api_key:
             raise AuthError("EQUIBLES_API_KEY is missing", service="equibles")
         turns: List[Dict[str, Any]] = []
@@ -71,6 +76,8 @@ class EquiblesClient:
         payload: Dict[str, Any] = {}
         request_count = 0
         while True:
+            if acquire_page is not None:
+                acquire_page()
             url = (
                 f"{EQUIBLES_BASE}/v1/stocks/{ticker}/earnings-calls/"
                 f"{int(fiscal_year)}/{int(fiscal_quarter)}/speakers"

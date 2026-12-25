@@ -213,25 +213,41 @@ class TranscriptFetcher:
         if not self._source_available(SOURCE_EQUIBLES, today, EQUIBLES_DAILY_LIMIT):
             return None
         try:
-            payload = self._equibles.fetch_speakers(ticker, fiscal_year, fiscal_quarter)
+            payload = self._equibles.fetch_speakers(
+                ticker,
+                fiscal_year,
+                fiscal_quarter,
+                acquire_page=lambda: self._acquire_equibles_page(today),
+            )
         except RateLimitError as exc:
             daily = bool((exc.details or {}).get("daily_quota", True))
-            self._repository.record_transcript_source_request(SOURCE_EQUIBLES, today.date())
             if daily:
                 self._mark_quota(SOURCE_EQUIBLES, today)
             logger.warning("Equibles quota or rate limit for %s: %s", ticker, exc)
             return None
         except (AuthError, TranscriptFetchError, CryptoNewsAnalyzerError) as exc:
-            self._repository.record_transcript_source_request(SOURCE_EQUIBLES, today.date())
             logger.warning("Equibles transcript fetch failed for %s: %s", ticker, exc)
             return None
-        pages = int(payload.get("request_count") or 1)
-        for _ in range(pages):
-            self._repository.record_transcript_source_request(SOURCE_EQUIBLES, today.date())
         remaining = payload.get("remaining")
-        if remaining == 0:
+        used = self._repository.transcript_source_request_count(SOURCE_EQUIBLES, today.date())
+        if remaining == 0 or used >= EQUIBLES_DAILY_LIMIT:
             self._mark_quota(SOURCE_EQUIBLES, today)
         return payload
+
+    def _acquire_equibles_page(self, today: datetime) -> None:
+        """Reserve one Equibles request against the local daily cap."""
+        if not self._source_available(SOURCE_EQUIBLES, today, EQUIBLES_DAILY_LIMIT):
+            raise RateLimitError(
+                "Equibles local daily cap reached before the next transcript page",
+                service="equibles",
+                details={"daily_quota": True, "local_cap": True},
+            )
+        used = self._repository.record_transcript_source_request(
+            SOURCE_EQUIBLES,
+            today.date(),
+        )
+        if used >= EQUIBLES_DAILY_LIMIT:
+            self._mark_quota(SOURCE_EQUIBLES, today)
 
     def _try_alphavantage(
         self,
