@@ -28,6 +28,10 @@ FORM4A_ACCESSION = "0001045810-26-000211"
 FORM144_ACCESSION = "0001045810-26-000220"
 TWENTYF_ACCESSION = "0001045810-26-000300"
 SIXK_ACCESSION = "0001045810-26-000301"
+TWENTYF_EUR_ACCESSION = "0001045810-26-000310"
+SIXK_EUR_ACCESSION = "0001045810-26-000311"
+EIGHTK_ANNOUNCE_ACCESSION = "0001045810-26-000202"
+EIGHTK_NOPERIOD_ACCESSION = "0001045810-26-000203"
 
 
 def _read(name: str) -> str:
@@ -163,8 +167,12 @@ def test_periodic_parser_stores_xbrl_metrics_and_sections_without_html(tmp_path:
     by_key = {(row["metric_key"], row["source"]): row for row in metrics}
     assert by_key[("revenue", "xbrl")]["value"] == 30040000000
     assert by_key[("eps_diluted", "xbrl")]["value"] == 0.68
+    assert by_key[("revenue", "xbrl")]["unit"] == "USD"
+    assert by_key[("eps_diluted", "xbrl")]["unit"] == "USD/share"
     assert round(by_key[("gross_margin", "xbrl")]["value"], 4) == 0.75
     assert ("revenue", "companyfacts") in by_key
+    assert by_key[("revenue", "companyfacts")]["unit"] == "USD"
+    assert by_key[("eps_diluted", "companyfacts")]["unit"] == "USD/share"
     stored_text = " ".join(section["text"] for section in (risk, mda) if section is not None)
     assert "<html>" not in stored_text
     assert "Condensed consolidated financial statements" not in stored_text
@@ -178,7 +186,7 @@ def test_eightk_item_202_extracts_gaap_and_adjusted_eps(tmp_path: Path):
         form_type="8-K",
         primary_name="nvda-8k.htm",
         items=["2.02", "9.01"],
-        period_of_report="2026-07-26",
+        period_of_report="2026-08-26",
     )
     cik = NVDA_CIK
     routes = {
@@ -195,6 +203,10 @@ def test_eightk_item_202_extracts_gaap_and_adjusted_eps(tmp_path: Path):
     assert metrics[("eps_diluted", "gaap")]["value"] == 0.68
     assert metrics[("eps_adjusted", "non_gaap")]["value"] == 0.81
     assert metrics[("revenue", "gaap")]["source"] == "exhibit"
+    assert metrics[("revenue", "gaap")]["unit"] == "USD"
+    assert metrics[("eps_diluted", "gaap")]["unit"] == "USD/share"
+    assert str(metrics[("revenue", "gaap")]["period_end"])[:10] == "2026-07-26"
+    assert str(metrics[("eps_diluted", "gaap")]["period_end"])[:10] == "2026-07-26"
     release = repository.get_section(EIGHTK_ACCESSION, "earnings_release")
     assert release is not None
     assert "Non-GAAP diluted EPS" in release["text"]
@@ -371,3 +383,120 @@ def test_twentyf_and_sixk_hooks_parse_when_present(tmp_path: Path):
     assert metrics["revenue"]["value"] == 12000000000
     sixk_metrics = repository.list_metrics(SIXK_ACCESSION)
     assert any(row["metric_key"] == "revenue" for row in sixk_metrics)
+
+
+def test_twentyf_preserves_reported_eur_units(tmp_path: Path):
+    _, repository = _build_repository(tmp_path / "twentyf_eur.db")
+    _insert_pending(
+        repository,
+        accession_number=TWENTYF_EUR_ACCESSION,
+        form_type="20-F",
+        primary_name="fpi-20f.htm",
+        period_of_report="2025-12-31",
+    )
+    routes = {
+        f"{accession_directory_url(NVDA_CIK, TWENTYF_EUR_ACCESSION)}fpi-20f.htm": _read(
+            "fpi_20f.html"
+        ),
+        filing_index_url(NVDA_CIK, TWENTYF_EUR_ACCESSION): _load_json("fpi_20f_eur_index.json"),
+        f"{accession_directory_url(NVDA_CIK, TWENTYF_EUR_ACCESSION)}fpi-20f-eur_htm.xml": _read(
+            "fpi_20f_eur_htm.xml"
+        ),
+        companyfacts_url(NVDA_CIK): _load_json("empty_companyfacts.json"),
+    }
+    result = _parser(repository, routes).parse_pending_filings()
+    assert result.processed == 1
+    metrics = {
+        row["metric_key"]: row
+        for row in repository.list_metrics(TWENTYF_EUR_ACCESSION)
+        if row["source"] == "xbrl"
+    }
+    assert metrics["revenue"]["value"] == 12000000000
+    assert metrics["revenue"]["unit"] == "EUR"
+    assert metrics["eps_diluted"]["unit"] == "EUR/share"
+    assert metrics["revenue"]["unit"] != "USD"
+
+
+def test_sixk_exhibit_preserves_reported_eur_units(tmp_path: Path):
+    _, repository = _build_repository(tmp_path / "sixk_eur.db")
+    _insert_pending(
+        repository,
+        accession_number=SIXK_EUR_ACCESSION,
+        form_type="6-K",
+        primary_name="fpi-6k.htm",
+        period_of_report="2026-08-26",
+    )
+    routes = {
+        f"{accession_directory_url(NVDA_CIK, SIXK_EUR_ACCESSION)}fpi-6k.htm": _read("fpi_6k.html"),
+        filing_index_url(NVDA_CIK, SIXK_EUR_ACCESSION): _load_json("fpi_6k_eur_index.json"),
+        f"{accession_directory_url(NVDA_CIK, SIXK_EUR_ACCESSION)}ex991.htm": _read(
+            "fpi_6k_eur_ex991.html"
+        ),
+    }
+    result = _parser(repository, routes).parse_pending_filings()
+    assert result.processed == 1
+    metrics = {
+        (row["metric_key"], row["basis"]): row
+        for row in repository.list_metrics(SIXK_EUR_ACCESSION)
+    }
+    assert metrics[("revenue", "gaap")]["value"] == 840000000
+    assert metrics[("revenue", "gaap")]["unit"] == "EUR"
+    assert metrics[("eps_diluted", "gaap")]["unit"] == "EUR/share"
+    assert metrics[("eps_adjusted", "non_gaap")]["unit"] == "EUR/share"
+    assert metrics[("revenue", "gaap")]["unit"] != "USD"
+
+
+def test_eightk_uses_exhibit_period_end_not_announcement_date(tmp_path: Path):
+    _, repository = _build_repository(tmp_path / "eightk_period.db")
+    _insert_pending(
+        repository,
+        accession_number=EIGHTK_ANNOUNCE_ACCESSION,
+        form_type="8-K",
+        primary_name="nvda-8k.htm",
+        items=["2.02", "9.01"],
+        period_of_report="2026-08-26",
+    )
+    routes = {
+        f"{accession_directory_url(NVDA_CIK, EIGHTK_ANNOUNCE_ACCESSION)}nvda-8k.htm": _read(
+            "nvda_8k.html"
+        ),
+        filing_index_url(NVDA_CIK, EIGHTK_ANNOUNCE_ACCESSION): _load_json("nvda_8k_index.json"),
+        f"{accession_directory_url(NVDA_CIK, EIGHTK_ANNOUNCE_ACCESSION)}ex991.htm": _read(
+            "nvda_8k_ex991.html"
+        ),
+    }
+    result = _parser(repository, routes).parse_pending_filings()
+    assert result.processed == 1
+    metrics = repository.list_metrics(EIGHTK_ANNOUNCE_ACCESSION)
+    assert metrics
+    for row in metrics:
+        assert str(row["period_end"])[:10] == "2026-07-26"
+        assert str(row["period_end"])[:10] != "2026-08-26"
+
+
+def test_eightk_leaves_period_end_unset_without_exhibit_period(tmp_path: Path):
+    _, repository = _build_repository(tmp_path / "eightk_noperiod.db")
+    _insert_pending(
+        repository,
+        accession_number=EIGHTK_NOPERIOD_ACCESSION,
+        form_type="8-K",
+        primary_name="nvda-8k.htm",
+        items=["2.02", "9.01"],
+        period_of_report="2026-08-26",
+    )
+    routes = {
+        f"{accession_directory_url(NVDA_CIK, EIGHTK_NOPERIOD_ACCESSION)}nvda-8k.htm": _read(
+            "nvda_8k.html"
+        ),
+        filing_index_url(NVDA_CIK, EIGHTK_NOPERIOD_ACCESSION): _load_json(
+            "nvda_8k_noperiod_index.json"
+        ),
+        f"{accession_directory_url(NVDA_CIK, EIGHTK_NOPERIOD_ACCESSION)}ex991.htm": _read(
+            "nvda_8k_ex991_noperiod.html"
+        ),
+    }
+    result = _parser(repository, routes).parse_pending_filings()
+    assert result.processed == 1
+    metrics = repository.list_metrics(EIGHTK_NOPERIOD_ACCESSION)
+    assert metrics
+    assert all(row["period_end"] is None for row in metrics)

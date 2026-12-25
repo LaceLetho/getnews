@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import logging
+import re
 import tempfile
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from edgar.xbrl import XBRL
 
@@ -42,6 +43,9 @@ COMPANYFACTS_EPS = tuple(concept.split(":", 1)[1] for concept in EPS_CONCEPTS)
 COMPANYFACTS_GROSS_PROFIT = tuple(concept.split(":", 1)[1] for concept in GROSS_PROFIT_CONCEPTS)
 COMPANYFACTS_COST = tuple(concept.split(":", 1)[1] for concept in COST_CONCEPTS)
 
+ISO_CURRENCY = re.compile(r"^[A-Za-z]{3}$")
+COMPANYFACTS_PER_SHARE = re.compile(r"^([A-Za-z]{3})/shares?$", re.IGNORECASE)
+
 
 def extract_xbrl_metrics(
     instance_xml: str,
@@ -55,9 +59,12 @@ def extract_xbrl_metrics(
         instance_path.write_text(instance_xml, encoding="utf-8")
         xbrl = XBRL.from_files(instance_file=str(instance_path))
         facts = xbrl.to_pandas().get("facts")
+        units = getattr(xbrl, "units", None) or {}
     if facts is None:
         return []
     rows = facts.to_dict("records") if hasattr(facts, "to_dict") else list(facts)
+    for row in rows:
+        row["reported_unit"] = resolve_xbrl_unit(row.get("unit_ref"), units)
     return _metrics_from_xbrl_rows(
         rows,
         form_type=form_type,
@@ -91,6 +98,7 @@ def extract_companyfacts_metrics(
                             "element_id": f"{taxonomy}:{concept}",
                             "numeric_value": item.get("val"),
                             "unit_ref": unit,
+                            "reported_unit": normalize_reported_unit(unit),
                             "period_start": item.get("start"),
                             "period_end": item.get("end"),
                             "form": item.get("form"),
@@ -144,9 +152,9 @@ def _metrics_from_xbrl_rows(
     cost = _pick_fact(rows, COST_CONCEPTS, form_type, period_of_report)
     metrics: List[Dict[str, Any]] = []
     if revenue is not None:
-        metrics.append(_metric("revenue", revenue, "USD", source))
+        metrics.append(_metric("revenue", revenue, source, per_share=False))
     if eps is not None:
-        metrics.append(_metric("eps_diluted", eps, "USD/share", source))
+        metrics.append(_metric("eps_diluted", eps, source, per_share=True))
     margin = _gross_margin(revenue, gross_profit, cost)
     if margin is not None:
         period_end = None
@@ -169,11 +177,82 @@ def _metrics_from_xbrl_rows(
     return metrics
 
 
-def _metric(metric_key: str, fact: Dict[str, Any], unit: str, source: str) -> Dict[str, Any]:
+def resolve_xbrl_unit(unit_ref: Any, units: Mapping[str, Any]) -> Optional[str]:
+    """Resolve an XBRL unit_ref to the filing's reported currency or unit."""
+    if unit_ref is None or unit_ref == "":
+        return None
+    info = units.get(str(unit_ref)) if units else None
+    if isinstance(info, Mapping):
+        unit_type = info.get("type")
+        if unit_type == "simple":
+            code = _iso4217_code(info.get("measure"))
+            if code:
+                return code
+        elif unit_type == "divide":
+            code = None
+            for measure in info.get("numerator") or []:
+                code = _iso4217_code(measure)
+                if code:
+                    break
+            denominators = [str(item).lower() for item in (info.get("denominator") or [])]
+            share_units = any(
+                item.endswith("shares") or item.endswith("share") for item in denominators
+            )
+            if code and share_units:
+                return f"{code}/share"
+            if code:
+                return code
+    return normalize_reported_unit(unit_ref)
+
+
+def normalize_reported_unit(unit: Any, *, per_share: bool = False) -> Optional[str]:
+    """Normalize a reported unit without inventing USD."""
+    if unit is None or unit == "":
+        return None
+    text = str(unit).strip()
+    if not text:
+        return None
+    if text.lower().startswith("iso4217:"):
+        text = text.split(":", 1)[1]
+    per_share_match = COMPANYFACTS_PER_SHARE.match(text.replace(" ", ""))
+    if per_share_match:
+        return f"{per_share_match.group(1).upper()}/share"
+    if ISO_CURRENCY.match(text):
+        code = text.upper()
+        return f"{code}/share" if per_share else code
+    return text
+
+
+def _iso4217_code(measure: Any) -> Optional[str]:
+    if not measure:
+        return None
+    text = str(measure)
+    if "}" in text:
+        text = text.rsplit("}", 1)[-1]
+    if ":" in text:
+        prefix, code = text.split(":", 1)
+        if prefix.lower() == "iso4217" and ISO_CURRENCY.match(code):
+            return code.upper()
+        return None
+    if ISO_CURRENCY.match(text):
+        return text.upper()
+    return None
+
+
+def _metric(
+    metric_key: str,
+    fact: Dict[str, Any],
+    source: str,
+    *,
+    per_share: bool,
+) -> Dict[str, Any]:
+    reported = fact.get("reported_unit")
+    if reported is None:
+        reported = fact.get("unit_ref")
     return {
         "metric_key": metric_key,
         "value": float(fact["numeric_value"]),
-        "unit": unit,
+        "unit": normalize_reported_unit(reported, per_share=per_share),
         "period_start": _as_date(fact.get("period_start")),
         "period_end": _as_date(fact.get("period_end")),
         "basis": "gaap",

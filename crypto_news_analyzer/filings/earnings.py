@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import date, datetime
+from datetime import date
 from typing import Any, Dict, List, Optional
 
 from edgar.attachments import Attachment
@@ -23,6 +23,87 @@ GAAP_EPS_PATTERN = re.compile(
     r"(?:gaap\s+)?diluted\s+(?:earnings per share|eps)[^\d\-]{0,40}(-?\d+(?:\.\d+)?)",
     re.IGNORECASE,
 )
+PERIOD_ENDED_PATTERN = re.compile(
+    r"(?:(?:three|six|nine|twelve|\d+)\s+months|(?:\d+)\s+weeks|"
+    r"quarters?|(?:fiscal\s+)?years?|quarter|period)\s+ended\s+"
+    r"([A-Za-z]+\.?\s+\d{1,2},?\s+\d{4}|\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{4})",
+    re.IGNORECASE,
+)
+ISO_DATE_PATTERN = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
+SLASH_DATE_PATTERN = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b")
+MONTH_DATE_PATTERN = re.compile(
+    r"\b(January|February|March|April|May|June|July|August|September|"
+    r"October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|"
+    r"Oct|Nov|Dec)\.?\s+(\d{1,2}),?\s+(\d{4})\b",
+    re.IGNORECASE,
+)
+CURRENCY_WORD_PATTERN = re.compile(
+    r"\b(USD|EUR|GBP|JPY|CNY|CNH|HKD|TWD|KRW|CHF|CAD|AUD|NZD|SEK|NOK|DKK|"
+    r"SGD|INR|BRL|MXN|ZAR|U\.S\.\s*dollars?|US\s+dollars?|euros?|pounds?|"
+    r"yen|renminbi|yuan)\b",
+    re.IGNORECASE,
+)
+CURRENCY_WORDS = {
+    "usd": "USD",
+    "u.s. dollar": "USD",
+    "u.s. dollars": "USD",
+    "us dollar": "USD",
+    "us dollars": "USD",
+    "eur": "EUR",
+    "euro": "EUR",
+    "euros": "EUR",
+    "gbp": "GBP",
+    "pound": "GBP",
+    "pounds": "GBP",
+    "jpy": "JPY",
+    "yen": "JPY",
+    "cny": "CNY",
+    "cnh": "CNY",
+    "renminbi": "CNY",
+    "yuan": "CNY",
+    "hkd": "HKD",
+    "twd": "TWD",
+    "krw": "KRW",
+    "chf": "CHF",
+    "cad": "CAD",
+    "aud": "AUD",
+    "nzd": "NZD",
+    "sek": "SEK",
+    "nok": "NOK",
+    "dkk": "DKK",
+    "sgd": "SGD",
+    "inr": "INR",
+    "brl": "BRL",
+    "mxn": "MXN",
+    "zar": "ZAR",
+}
+CURRENCY_SYMBOLS = (("€", "EUR"), ("£", "GBP"), ("¥", "JPY"), ("$", "USD"))
+MONTH_NUMBERS = {
+    "january": 1,
+    "february": 2,
+    "march": 3,
+    "april": 4,
+    "may": 5,
+    "june": 6,
+    "july": 7,
+    "august": 8,
+    "september": 9,
+    "october": 10,
+    "november": 11,
+    "december": 12,
+    "jan": 1,
+    "feb": 2,
+    "mar": 3,
+    "apr": 4,
+    "jun": 6,
+    "jul": 7,
+    "aug": 8,
+    "sep": 9,
+    "sept": 9,
+    "oct": 10,
+    "nov": 11,
+    "dec": 12,
+}
 
 
 def filing_has_item_202(items: Any, html: str = "") -> bool:
@@ -37,14 +118,9 @@ def filing_has_item_202(items: Any, html: str = "") -> bool:
     )
 
 
-def extract_earnings_metrics(
-    exhibit_html: str,
-    *,
-    period_of_report: Optional[Any] = None,
-) -> List[Dict[str, Any]]:
+def extract_earnings_metrics(exhibit_html: str) -> List[Dict[str, Any]]:
     """Parse exhibit tables for total revenue, GAAP EPS, and adjusted EPS."""
     metrics: List[Dict[str, Any]] = []
-    period_end = _as_date(period_of_report)
     attachment = Attachment(
         sequence_number="2",
         description="EX-99.1 Earnings Release",
@@ -70,18 +146,22 @@ def extract_earnings_metrics(
     if gaap_eps is None:
         gaap_eps = _match_float(GAAP_EPS_PATTERN, text)
     adjusted_eps = _adjusted_eps_from_release(release, text)
+    period_end = _financial_period_end(key_metrics.get("period"), text)
+    currency = _exhibit_currency(text)
+    revenue_unit = currency
+    eps_unit = f"{currency}/share" if currency else None
 
     if revenue is not None:
         metrics.append(
-            _metric("revenue", float(revenue), "USD", "gaap", period_end),
+            _metric("revenue", float(revenue), revenue_unit, "gaap", period_end),
         )
     if gaap_eps is not None:
         metrics.append(
-            _metric("eps_diluted", float(gaap_eps), "USD/share", "gaap", period_end),
+            _metric("eps_diluted", float(gaap_eps), eps_unit, "gaap", period_end),
         )
     if adjusted_eps is not None:
         metrics.append(
-            _metric("eps_adjusted", float(adjusted_eps), "USD/share", "non_gaap", period_end),
+            _metric("eps_adjusted", float(adjusted_eps), eps_unit, "non_gaap", period_end),
         )
     return metrics
 
@@ -127,10 +207,71 @@ def _first_table_revenue(release: EarningsRelease) -> Optional[float]:
     return None
 
 
+def _financial_period_end(period_header: Any, text: str) -> Optional[date]:
+    """Return the exhibit financial period end, or None when it cannot be read."""
+    for candidate in (period_header, text):
+        parsed = _parse_period_end(candidate)
+        if parsed is not None:
+            return parsed
+    return None
+
+
+def _parse_period_end(value: Any) -> Optional[date]:
+    if value is None or value == "":
+        return None
+    text = str(value)
+    match = PERIOD_ENDED_PATTERN.search(text)
+    if match:
+        return _parse_date_text(match.group(1))
+    return None
+
+
+def _parse_date_text(value: str) -> Optional[date]:
+    text = value.strip()
+    iso = ISO_DATE_PATTERN.search(text)
+    if iso:
+        try:
+            return date.fromisoformat(iso.group(1))
+        except ValueError:
+            return None
+    slash = SLASH_DATE_PATTERN.search(text)
+    if slash:
+        try:
+            return date(int(slash.group(3)), int(slash.group(1)), int(slash.group(2)))
+        except ValueError:
+            return None
+    month = MONTH_DATE_PATTERN.search(text)
+    if month:
+        month_num = MONTH_NUMBERS.get(month.group(1).lower().rstrip("."))
+        if month_num is None:
+            return None
+        try:
+            return date(int(month.group(3)), month_num, int(month.group(2)))
+        except ValueError:
+            return None
+    return None
+
+
+def _exhibit_currency(text: str) -> Optional[str]:
+    """Return the exhibit's reported currency, or None when it is not stated."""
+    word = CURRENCY_WORD_PATTERN.search(text or "")
+    if word:
+        key = re.sub(r"\s+", " ", word.group(1).lower())
+        mapped = CURRENCY_WORDS.get(key)
+        if mapped:
+            return mapped
+        if len(key) == 3:
+            return key.upper()
+    for symbol, code in CURRENCY_SYMBOLS:
+        if symbol in (text or ""):
+            return code
+    return None
+
+
 def _metric(
     metric_key: str,
     value: float,
-    unit: str,
+    unit: Optional[str],
     basis: str,
     period_end: Optional[date],
 ) -> Dict[str, Any]:
@@ -158,17 +299,4 @@ def _as_float(value: Any) -> Optional[float]:
     try:
         return float(value)
     except (TypeError, ValueError):
-        return None
-
-
-def _as_date(value: Any) -> Optional[date]:
-    if value is None or value == "":
-        return None
-    if isinstance(value, datetime):
-        return value.date()
-    if isinstance(value, date):
-        return value
-    try:
-        return date.fromisoformat(str(value)[:10])
-    except ValueError:
         return None

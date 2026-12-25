@@ -201,10 +201,7 @@ class FilingParser:
                 "text_hash": text_hash(exhibit_text),
             }
         )
-        for metric in extract_earnings_metrics(
-            exhibit_html,
-            period_of_report=filing.get("period_of_report"),
-        ):
+        for metric in extract_earnings_metrics(exhibit_html):
             metric["accession_number"] = accession
             self._repository.upsert_metric(metric)
 
