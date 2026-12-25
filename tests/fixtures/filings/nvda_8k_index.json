@@ -1,0 +1,8 @@
+{
+  "directory": {
+    "item": [
+      {"name": "nvda-8k.htm", "type": "8-K"},
+      {"name": "ex991.htm", "type": "EX-99.1", "description": "EX-99.1 Earnings Release"}
+    ]
+  }
+}

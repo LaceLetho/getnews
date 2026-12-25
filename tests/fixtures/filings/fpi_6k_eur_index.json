@@ -1,0 +1,8 @@
+{
+  "directory": {
+    "item": [
+      {"name": "fpi-6k.htm", "type": "6-K"},
+      {"name": "ex991.htm", "type": "EX-99.1", "description": "EX-99.1 Earnings Release"}
+    ]
+  }
+}
