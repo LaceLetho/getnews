@@ -150,6 +150,7 @@ class MainController:
         self.cache_repository: Optional[Any] = None
         self.datasource_repository: Optional[Any] = None
         self.semantic_search_repository: Optional[Any] = None
+        self.filing_stage: Optional[Any] = None
 
         # 执行状态管理
         self.current_execution: Optional[ExecutionInfo] = None
@@ -2032,7 +2033,23 @@ class MainController:
 
             # 执行爬取阶段
             time_window_hours = self.config_manager.get_time_window_hours()
-            crawl_result = self._execute_crawling_stage(time_window_hours)
+            crawl_exception: Optional[Exception] = None
+            try:
+                crawl_result = self._execute_crawling_stage(time_window_hours)
+            except Exception as crawl_exc:
+                crawl_exception = crawl_exc
+                crawl_result = {
+                    "success": False,
+                    "content_items": [],
+                    "items_new": 0,
+                    "errors": [str(crawl_exc)],
+                }
+
+            filing_metadata = self._run_filing_ingestion_stage()
+            self._persist_filing_job_metadata(ingestion_job, filing_metadata)
+
+            if crawl_exception is not None:
+                raise crawl_exception
 
             # 更新执行状态
             end_time = datetime.now()
@@ -2132,6 +2149,61 @@ class MainController:
             # 清理当前执行状态
             with self._execution_lock:
                 self.current_execution = None
+
+    def _run_filing_ingestion_stage(self) -> Dict[str, Any]:
+        """Run the filing stage after news crawl. News failure must not skip this."""
+        from .filings.stage import (
+            FilingIngestionStage,
+            load_filings_enabled,
+            skipped_filing_metadata,
+        )
+
+        if not load_filings_enabled():
+            self.logger.info("Filing ingestion skipped because FILINGS_ENABLED is false")
+            return skipped_filing_metadata(enabled=False, reason="filings_disabled")
+
+        try:
+            stage = self.filing_stage
+            if stage is None:
+                if self.data_manager is None:
+                    self.logger.warning(
+                        "Filing ingestion skipped because DataManager is not initialized"
+                    )
+                    return skipped_filing_metadata(
+                        enabled=True,
+                        reason="data_manager_unavailable",
+                    )
+                stage = FilingIngestionStage.from_data_manager(self.data_manager)
+            result = stage.run()
+            metadata = result.to_metadata()
+            self.logger.info(
+                "Filing ingestion recorded filings=%s transcripts=%s comparisons=%s",
+                metadata.get("filings"),
+                metadata.get("transcripts"),
+                metadata.get("comparisons"),
+            )
+            return metadata
+        except Exception as exc:
+            self.logger.exception("Filing ingestion stage failed: %s", exc)
+            payload = skipped_filing_metadata(enabled=True, reason="stage_failed")
+            payload["filing_errors"] = [str(exc)]
+            return payload
+
+    def _persist_filing_job_metadata(
+        self,
+        ingestion_job: Optional[IngestionJob],
+        filing_metadata: Dict[str, Any],
+    ) -> None:
+        """Merge filing counts into the running ingestion job metadata."""
+        if ingestion_job is None or self.ingestion_repository is None:
+            return
+        loaded = self.ingestion_repository.get_by_id(ingestion_job.id)
+        job = loaded or ingestion_job
+        merged = dict(job.metadata or {})
+        merged.update(filing_metadata)
+        job.metadata = merged
+        ingestion_job.metadata = merged
+        self.ingestion_repository.save(job)
 
     # Maximum allowed duration for a running ingestion job before it is
     # considered stale (4 hours). Stale jobs are auto-recovered by marking

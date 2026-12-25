@@ -44,6 +44,7 @@ Tests for config, storage, data sources, the execution coordinator, and cache.
 - `test_main_controller.py` - MainController
 - `test_execution_coordinator_cache_integration.py` - Execution coordinator cache
 - `test_ingestion_jobs.py` - Ingestion jobs
+- `test_filing_ingestion_stage.py` - Filing stage wiring, fixtures, and job metadata
 - `test_cache_manager.py` - Cache manager
 - `test_cache_manager_properties.py` - Cache properties
 - `test_llm_registry.py` - LLM registry

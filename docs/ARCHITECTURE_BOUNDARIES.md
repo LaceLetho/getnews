@@ -20,7 +20,7 @@ Semantic search reads `content_items` through pgvector. Hits use `source_domain`
 
 - `analysis-service`: public HTTP API and Telegram delivery
 - `api-only`: HTTP API without the ingestion scheduler
-- `ingestion`: news crawling loop
+- `ingestion`: news crawling loop, then the LLM-free SEC filing stage
 - `embedding-backfill`: one-off embedding backfill for `content_items`
 
 Both long-lived services share one PostgreSQL/pgvector database.

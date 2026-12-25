@@ -280,6 +280,13 @@ Telegram commands reject inline authentication secrets. The `rest_api` payload c
 - `EXECUTION_INTERVAL` - crawl loop interval
 - `TIME_WINDOW_HOURS` - ingestion time window control
 - `X_CT0`, `X_AUTH_TOKEN` - X/Twitter crawl credentials when that source is enabled
+- `FILINGS_ENABLED` - filing stage after news crawl; default true
+- `EDGAR_IDENTITY` - required SEC User-Agent (`Name email@domain`) when filings are enabled
+- `FILING_BACKFILL_DAYS` - first-enable 8-K / Form 4 / Form 144 window; default 90
+- `EQUIBLES_API_KEY` - primary earnings-call transcript source
+- `ALPHA_VANTAGE_API_KEY` - optional transcript fallback
+
+Ingestion stays LLM-free. `MainController.run_crawl_only()` crawls news, then runs poll → parse → consensus snapshot → earnings compare → risk diff → transcripts. News failure does not skip filings. Filing results are stored in filing tables; this stage does not change `/analyze`, console, or semantic search.
 
 ### `console`
 
