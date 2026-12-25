@@ -68,11 +68,14 @@ CREATE TABLE IF NOT EXISTS filing_metrics (
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+DROP INDEX IF EXISTS idx_filing_metrics_identity;
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_filing_metrics_identity
 ON filing_metrics (
     accession_number,
     metric_key,
     basis,
+    (COALESCE(period_start, DATE '0001-01-01')),
     (COALESCE(period_end, DATE '0001-01-01')),
     source
 );

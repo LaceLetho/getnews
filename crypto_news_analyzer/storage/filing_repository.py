@@ -318,13 +318,42 @@ class FilingRepository:
         """Insert a filing only when the accession is new.
 
         Returns True when a row was inserted. Re-processing the same accession
-        does not create a duplicate.
+        does not create a duplicate or overwrite the stored filing.
         """
-        accession_number = str(filing["accession_number"])
-        if self.filing_exists(accession_number):
-            return False
-        self.upsert_filing(filing)
-        return True
+        now = self._now_iso()
+        conflict_sql = (
+            "ON CONFLICT (accession_number) DO NOTHING"
+            if self._data.backend == "postgres"
+            else "ON CONFLICT(accession_number) DO NOTHING"
+        )
+        inserted = self._execute(
+            f"""
+            INSERT INTO sec_filings (
+                accession_number, ticker, cik, form_type, filed_at, period_of_report,
+                primary_doc_url, items, processing_status, error_message,
+                original_accession, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            {conflict_sql}
+            """,
+            (
+                str(filing["accession_number"]),
+                str(filing["ticker"]).upper(),
+                str(filing["cik"]),
+                str(filing["form_type"]),
+                self._dt_to_db(filing["filed_at"]),
+                self._date_to_db(filing.get("period_of_report")),
+                filing.get("primary_doc_url"),
+                self._json_dump(filing.get("items") or []),
+                filing.get("processing_status") or "pending",
+                filing.get("error_message"),
+                filing.get("original_accession"),
+                self._dt_to_db(filing.get("created_at")) or now,
+                now,
+            ),
+            return_rowcount=True,
+        )
+        return inserted > 0
 
     def upsert_filing(self, filing: Dict[str, Any]) -> None:
         """Insert or update a filing keyed by accession_number."""
@@ -441,16 +470,15 @@ class FilingRepository:
         if self._data.backend == "postgres":
             conflict = (
                 "ON CONFLICT (accession_number, metric_key, basis, "
+                "(COALESCE(period_start, DATE '0001-01-01')), "
                 "(COALESCE(period_end, DATE '0001-01-01')), source) "
-                f"DO UPDATE SET value = {excluded}.value, unit = {excluded}.unit, "
-                f"period_start = {excluded}.period_start"
+                f"DO UPDATE SET value = {excluded}.value, unit = {excluded}.unit"
             )
         else:
             conflict = (
                 "ON CONFLICT(accession_number, metric_key, basis, "
-                "ifnull(period_end, ''), source) "
-                f"DO UPDATE SET value = {excluded}.value, unit = {excluded}.unit, "
-                f"period_start = {excluded}.period_start"
+                "ifnull(period_start, ''), ifnull(period_end, ''), source) "
+                f"DO UPDATE SET value = {excluded}.value, unit = {excluded}.unit"
             )
         self._execute(
             f"""
