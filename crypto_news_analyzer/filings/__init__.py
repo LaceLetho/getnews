@@ -2,9 +2,9 @@
 
 This package polls EDGAR submissions, stores filing metadata, parses
 periodic reports, earnings 8-Ks, and Form 4/144, snapshots yfinance
-consensus, compares earnings actuals with pre-filing snapshots, and
-diffs stored risk sections. Transcripts and ingestion wiring land in
-later stages.
+consensus, compares earnings actuals with pre-filing snapshots,
+diffs stored risk sections, and fetches earnings transcripts.
+Ingestion wiring lands in a later stage.
 """
 
 from .compare import CompareRoundResult, EarningsComparer, load_inline_surprise_pct
@@ -14,6 +14,7 @@ from .nasdaq_check import NasdaqConsensusChecker
 from .parser import FilingParser, ParseRoundResult
 from .poller import EdgarPoller, PollRoundResult
 from .risk_diff import RiskDiffer, RiskDiffRoundResult
+from .transcripts import TranscriptFetcher, TranscriptRoundResult
 from .yfinance_client import YFinanceConsensusClient
 
 __all__ = [
@@ -29,6 +30,8 @@ __all__ = [
     "RiskDiffer",
     "RiskDiffRoundResult",
     "SnapshotRoundResult",
+    "TranscriptFetcher",
+    "TranscriptRoundResult",
     "YFinanceConsensusClient",
     "load_backfill_days",
     "load_edgar_identity",

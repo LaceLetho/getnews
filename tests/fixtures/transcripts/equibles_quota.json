@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "rate_limited",
+    "message": "Daily call limit exceeded: 100 of 100 shared MCP and REST requests have been used.",
+    "status": 429
+  }
+}

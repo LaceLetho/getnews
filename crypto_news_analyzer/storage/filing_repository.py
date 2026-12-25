@@ -1018,6 +1018,129 @@ class FilingRepository:
         )
         return None if row is None else self._serialize_transcript(row)
 
+    def list_transcripts_by_status(self, status: str) -> List[Dict[str, Any]]:
+        """Return transcripts in one status, oldest first."""
+        rows = self._fetchall(
+            """
+            SELECT * FROM earnings_transcripts
+            WHERE status = ?
+            ORDER BY created_at ASC, ticker ASC, fiscal_year ASC, fiscal_quarter ASC
+            """,
+            (status,),
+        )
+        return [self._serialize_transcript(row) for row in rows]
+
+    def ensure_transcript_quota_table(self) -> None:
+        """Create the transcript API quota table when it is missing."""
+        if self._data.backend == "postgres":
+            statement = """
+                CREATE TABLE IF NOT EXISTS transcript_source_quota (
+                    source TEXT PRIMARY KEY,
+                    usage_date DATE NOT NULL,
+                    request_count INTEGER NOT NULL DEFAULT 0,
+                    quota_hit BOOLEAN NOT NULL DEFAULT FALSE,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """
+        else:
+            statement = """
+                CREATE TABLE IF NOT EXISTS transcript_source_quota (
+                    source TEXT PRIMARY KEY,
+                    usage_date DATE NOT NULL,
+                    request_count INTEGER NOT NULL DEFAULT 0,
+                    quota_hit INTEGER NOT NULL DEFAULT 0,
+                    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """
+        self._execute(statement)
+
+    def record_transcript_source_request(self, source: str, usage_date: Any) -> int:
+        """Increment today's request count for one transcript source."""
+        self.ensure_transcript_quota_table()
+        day = self._date_to_db(usage_date)
+        current = self._quota_row(source)
+        if current is None or str(current.get("usage_date"))[:10] != str(day)[:10]:
+            count = 1
+            quota_hit = False
+        else:
+            count = int(current.get("request_count") or 0) + 1
+            quota_hit = bool(current.get("quota_hit"))
+        self._upsert_quota_row(source, day, count, quota_hit)
+        return count
+
+    def record_transcript_source_quota(self, source: str, usage_date: Any) -> None:
+        """Record that a transcript source hit its daily quota."""
+        self.ensure_transcript_quota_table()
+        day = self._date_to_db(usage_date)
+        current = self._quota_row(source)
+        count = 0
+        if current is not None and str(current.get("usage_date"))[:10] == str(day)[:10]:
+            count = int(current.get("request_count") or 0)
+        self._upsert_quota_row(source, day, count, True)
+        logger.warning("Recorded %s transcript quota hit for %s", source, day)
+
+    def transcript_source_quota_hit(self, source: str, usage_date: Any) -> bool:
+        """Return True when the source already hit quota on `usage_date`."""
+        self.ensure_transcript_quota_table()
+        current = self._quota_row(source)
+        if current is None:
+            return False
+        day = str(self._date_to_db(usage_date) or "")[:10]
+        return bool(current.get("quota_hit")) and str(current.get("usage_date") or "")[:10] == day
+
+    def transcript_source_request_count(self, source: str, usage_date: Any) -> int:
+        """Return how many requests this source has used on `usage_date`."""
+        self.ensure_transcript_quota_table()
+        current = self._quota_row(source)
+        if current is None:
+            return 0
+        day = str(self._date_to_db(usage_date) or "")[:10]
+        if str(current.get("usage_date") or "")[:10] != day:
+            return 0
+        return int(current.get("request_count") or 0)
+
+    def _quota_row(self, source: str) -> Optional[Dict[str, Any]]:
+        row = self._fetchone(
+            "SELECT * FROM transcript_source_quota WHERE source = ?",
+            (source,),
+        )
+        if row is None:
+            return None
+        return {
+            "source": row["source"],
+            "usage_date": self._dt_out(row["usage_date"]),
+            "request_count": int(row["request_count"] or 0),
+            "quota_hit": self._bool_from_db(row["quota_hit"]),
+        }
+
+    def _upsert_quota_row(
+        self,
+        source: str,
+        usage_date: Optional[str],
+        request_count: int,
+        quota_hit: bool,
+    ) -> None:
+        conflict = self._conflict_update(
+            "source",
+            ("usage_date", "request_count", "quota_hit", "updated_at"),
+        )
+        self._execute(
+            f"""
+            INSERT INTO transcript_source_quota (
+                source, usage_date, request_count, quota_hit, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?)
+            {conflict}
+            """,
+            (
+                source,
+                usage_date,
+                int(request_count),
+                self._bool_to_db(quota_hit),
+                self._now_iso(),
+            ),
+        )
+
     def _conflict_update(self, conflict_target: str, columns: Iterable[str]) -> str:
         excluded = "EXCLUDED" if self._data.backend == "postgres" else "excluded"
         assignments = ", ".join(f"{column} = {excluded}.{column}" for column in columns)
