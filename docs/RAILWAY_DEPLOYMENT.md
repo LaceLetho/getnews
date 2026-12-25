@@ -45,7 +45,14 @@ X_CT0=<twitter-ct0>
 X_AUTH_TOKEN=<twitter-auth-token>
 KIMI_API_KEY=<your-kimi-key>
 GROK_API_KEY=<your-grok-key>
+FILINGS_ENABLED=true
+EDGAR_IDENTITY=Crypto News Analyzer filings@example.com
+FILING_BACKFILL_DAYS=90
+EQUIBLES_API_KEY=<your-equibles-key>
+ALPHA_VANTAGE_API_KEY=<optional-alpha-vantage-key>
 ```
+
+The ingestion loop crawls news first, then runs the filing stage: EDGAR poll, parse pending/failed filings, daily or pre-filing consensus snapshots, earnings comparison, risk diffs, and missing transcripts. `FILINGS_ENABLED` defaults to true. News crawl failure does not skip filings. Filing ingestion does not call an LLM and does not change `/analyze`.
 
 **`crypto-news-console`**:
 ```

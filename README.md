@@ -105,7 +105,16 @@ TELEGRAM_AUTHORIZED_USERS=your_user_id_here
 # X/Twitter 认证 (可选)
 X_CT0=your_X_CT0
 X_AUTH_TOKEN=your_X_AUTH_TOKEN
+
+# SEC 报告摄取（ingestion 模式，默认开启）
+# FILINGS_ENABLED=true
+# EDGAR_IDENTITY=Crypto News Analyzer filings@example.com
+# FILING_BACKFILL_DAYS=90
+# EQUIBLES_API_KEY=eq_your_equibles_api_key
+# ALPHA_VANTAGE_API_KEY=your_alpha_vantage_api_key
 ```
+
+`ingestion` 在新闻爬取之后运行 filing 阶段：轮询 EDGAR、解析 pending/failed 报告、按日或财报前快照一致预期、比对业绩、diff 风险陈述、拉取缺失电话会。新闻失败不阻断 filings。该阶段不调用 LLM，也不改 `/analyze`。
 
 #### 如何获取 Telegram 用户 ID
 
@@ -188,7 +197,7 @@ TELEGRAM_AUTHORIZED_USERS=5844680524,@wingperp,@mcfangpy,@Huazero,@long0short
 
 - `analysis-service`：启动公网分析服务，提供 `/health`、`/analyze` 接口，并启用 Telegram `/news_analyze`
 - `api-only`：仅启动 FastAPI 分析接口，不启用 Telegram 命令监听
-- `ingestion`：启动私有摄取循环，按 `EXECUTION_INTERVAL` 周期抓取内容
+- `ingestion`：启动私有摄取循环，按 `EXECUTION_INTERVAL` 周期抓取新闻，并在同一轮运行 SEC filing 阶段
 - `console`：启动个人监控和数据源管理页。没有后台任务，适合在 Railway 上开启 Serverless，只在打开页面时唤醒
 
 ```bash
