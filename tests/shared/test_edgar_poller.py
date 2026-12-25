@@ -265,8 +265,10 @@ def test_ant_new_issuer_without_periodic_reports_does_not_crash(tmp_path: Path):
         assert result.inserted == 2
         assert repository.get_filing("0002130357-26-000010")["form_type"] == "8-K"
         assert repository.get_filing("0002130357-26-000020")["form_type"] == "4"
-        assert repository.get_filing_cursor("ANT", "10-K") is not None
-        assert repository.get_filing_cursor("ANT", "10-K")["last_accession"] is None
+        ten_k_cursor = repository.get_filing_cursor("ANT", "10-K")
+        assert ten_k_cursor is not None
+        assert ten_k_cursor["last_accession"] is None
+        assert ten_k_cursor["last_filed_at"] is not None
     finally:
         data_manager.close()
 
@@ -363,6 +365,92 @@ def test_incremental_poll_inserts_only_unseen_accessions(tmp_path: Path):
         stored = repository.get_filing("0001045810-26-000400")
         assert stored is not None
         assert stored["items"] == ["2.02"]
+    finally:
+        data_manager.close()
+
+
+def test_failed_filing_stays_behind_cursor_for_retry(tmp_path: Path, monkeypatch):
+    db_path = tmp_path / "failed_cursor.db"
+    data_manager, repository = _build_repository(db_path)
+    original_insert = repository.insert_filing_if_absent
+    fail_earlier = {"enabled": True}
+
+    def flaky_insert(filing: Dict[str, Any]) -> bool:
+        if fail_earlier["enabled"] and filing["accession_number"] == "0002130357-26-000010":
+            raise RuntimeError("simulated persist failure")
+        return original_insert(filing)
+
+    monkeypatch.setattr(repository, "insert_filing_if_absent", flaky_insert)
+    try:
+        _enable_only(repository, ["ANT"])
+        transport = _transport_for(
+            {
+                "https://data.sec.gov/submissions/CIK0002130357.json": _load_fixture(
+                    "retry_two_8k.json"
+                )
+            }
+        )
+        poller = _poller(repository, transport)
+        first = poller.poll_enabled_issuers()
+        cursor_after_failure = repository.get_filing_cursor("ANT", "8-K")
+
+        assert first.failed_filings == 1
+        assert repository.get_filing("0002130357-26-000030") is not None
+        assert repository.get_filing("0002130357-26-000010") is None
+        assert cursor_after_failure is not None
+        assert cursor_after_failure["last_accession"] != "0002130357-26-000030"
+
+        fail_earlier["enabled"] = False
+        second = poller.poll_enabled_issuers()
+        assert second.inserted == 1
+        assert repository.get_filing("0002130357-26-000010") is not None
+        assert repository.get_filing_cursor("ANT", "8-K")["last_accession"] == (
+            "0002130357-26-000030"
+        )
+    finally:
+        data_manager.close()
+
+
+def test_empty_form_first_enable_cursor_stays_bounded(tmp_path: Path):
+    db_path = tmp_path / "empty_form_cursor.db"
+    data_manager, repository = _build_repository(db_path)
+    try:
+        _enable_only(repository, ["ANT"])
+        payload = _load_fixture("ant_submissions.json")
+        routes = {"https://data.sec.gov/submissions/CIK0002130357.json": payload}
+        poller = _poller(repository, _transport_for(routes))
+        first = poller.poll_enabled_issuers()
+        ten_k_cursor = repository.get_filing_cursor("ANT", "10-K")
+
+        assert first.inserted == 2
+        assert ten_k_cursor is not None
+        assert ten_k_cursor["last_filed_at"] is not None
+
+        recent = payload["filings"]["recent"]
+        recent["accessionNumber"].insert(0, "0002130357-24-000010")
+        recent["filingDate"].insert(0, "2024-02-21")
+        recent["reportDate"].insert(0, "2024-01-28")
+        recent["acceptanceDateTime"].insert(0, "2024-02-21T16:00:00.000Z")
+        recent["form"].insert(0, "10-K")
+        recent["items"].insert(0, "")
+        recent["primaryDocument"].insert(0, "ant-old-10k.htm")
+        second = poller.poll_enabled_issuers()
+        assert second.inserted == 0
+        assert repository.get_filing("0002130357-24-000010") is None
+
+        recent["accessionNumber"].insert(0, "0002130357-26-000040")
+        recent["filingDate"].insert(0, "2026-12-26")
+        recent["reportDate"].insert(0, "2026-12-26")
+        recent["acceptanceDateTime"].insert(0, "2026-12-26T16:00:00.000Z")
+        recent["form"].insert(0, "10-K")
+        recent["items"].insert(0, "")
+        recent["primaryDocument"].insert(0, "ant-new-10k.htm")
+        third = poller.poll_enabled_issuers()
+        stored = repository.get_filing("0002130357-26-000040")
+        assert third.inserted == 1
+        assert stored is not None
+        assert stored["form_type"] == "10-K"
+        assert repository.get_filing("0002130357-24-000010") is None
     finally:
         data_manager.close()
 

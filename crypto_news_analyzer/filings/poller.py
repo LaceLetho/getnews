@@ -111,7 +111,13 @@ class EdgarPoller:
             )
         )
         self._persist_filings(ticker, cik, selected, filings, result)
-        self._update_cursors(ticker, filer_kind, filings, first_enable=first_enable)
+        self._update_cursors(
+            ticker,
+            filer_kind,
+            filings,
+            selected,
+            first_enable=first_enable,
+        )
 
     def _extend_for_backfill(
         self,
@@ -199,10 +205,20 @@ class EdgarPoller:
         ticker: str,
         filer_kind: str,
         filings: Sequence[SubmissionFiling],
+        selected: Sequence[SubmissionFiling],
         *,
         first_enable: bool,
     ) -> None:
         tracked = tracked_forms_for(filer_kind)
+        selected_by_form: Dict[str, List[SubmissionFiling]] = {
+            form_type: [] for form_type in tracked
+        }
+        for filing in selected:
+            if filing.form_type in selected_by_form:
+                selected_by_form[filing.form_type].append(filing)
+        for form_selected in selected_by_form.values():
+            form_selected.sort(key=lambda item: (item.filed_at, item.accession_number))
+
         latest_stored: Dict[str, SubmissionFiling] = {}
         for filing in filings:
             if filing.form_type not in tracked:
@@ -217,27 +233,81 @@ class EdgarPoller:
                 latest_stored[filing.form_type] = filing
 
         for form_type in sorted(tracked):
-            latest = latest_stored.get(form_type)
             existing = self._repository.get_filing_cursor(ticker, form_type)
-            if latest is None:
-                if first_enable or existing is None:
-                    self._repository.upsert_filing_cursor(
-                        {
-                            "ticker": ticker,
-                            "form_type": form_type,
-                            "last_accession": None,
-                            "last_filed_at": None,
-                        }
+            blocked = self._first_unstored_selected(selected_by_form[form_type])
+            if blocked is not None:
+                held = self._latest_stored_before(filings, form_type, blocked)
+                if held is not None:
+                    self._write_cursor(ticker, form_type, held.accession_number, held.filed_at)
+                elif existing and existing.get("last_filed_at"):
+                    continue
+                else:
+                    self._write_cursor(
+                        ticker,
+                        form_type,
+                        None,
+                        blocked.filed_at - timedelta(microseconds=1),
                     )
                 continue
-            self._repository.upsert_filing_cursor(
-                {
-                    "ticker": ticker,
-                    "form_type": form_type,
-                    "last_accession": latest.accession_number,
-                    "last_filed_at": latest.filed_at,
-                }
+
+            latest = latest_stored.get(form_type)
+            if latest is None:
+                if first_enable or existing is None or not existing.get("last_filed_at"):
+                    # Keep a first-enable watermark so later incremental polls stay bounded.
+                    self._write_cursor(ticker, form_type, None, self._now())
+                continue
+            self._write_cursor(
+                ticker,
+                form_type,
+                latest.accession_number,
+                latest.filed_at,
             )
+
+    def _first_unstored_selected(
+        self, selected: Sequence[SubmissionFiling]
+    ) -> Optional[SubmissionFiling]:
+        for filing in selected:
+            if not self._repository.filing_exists(filing.accession_number):
+                return filing
+        return None
+
+    def _latest_stored_before(
+        self,
+        filings: Sequence[SubmissionFiling],
+        form_type: str,
+        blocked: SubmissionFiling,
+    ) -> Optional[SubmissionFiling]:
+        blocked_key = (blocked.filed_at, blocked.accession_number)
+        latest: Optional[SubmissionFiling] = None
+        for filing in filings:
+            if filing.form_type != form_type:
+                continue
+            if (filing.filed_at, filing.accession_number) >= blocked_key:
+                continue
+            if not self._repository.filing_exists(filing.accession_number):
+                continue
+            if latest is None or (filing.filed_at, filing.accession_number) > (
+                latest.filed_at,
+                latest.accession_number,
+            ):
+                latest = filing
+        return latest
+
+    def _write_cursor(
+        self,
+        ticker: str,
+        form_type: str,
+        last_accession: Optional[str],
+        last_filed_at: datetime,
+    ) -> None:
+        self._repository.upsert_filing_cursor(
+            {
+                "ticker": ticker,
+                "form_type": form_type,
+                "last_accession": last_accession,
+                "last_filed_at": last_filed_at,
+            }
+        )
 
     def _cursors_for(self, ticker: str, filer_kind: str) -> Dict[str, Optional[Dict[str, Any]]]:
         return {
