@@ -68,7 +68,9 @@ class TestRSSCrawler:
         assert crawler.time_window_hours == 12
         assert crawler.timeout == 60
         assert crawler.session is not None
-        assert 'User-Agent' in crawler.session.headers
+        assert crawler.session.headers['User-Agent'] == 'crypto-news-analyzer/1.0'
+        assert 'Chrome/' not in crawler.session.headers['User-Agent']
+        assert 'Mozilla/' not in crawler.session.headers['User-Agent']
         
         # 检查时间窗口计算 - RSS爬取器使用UTC时间
         from datetime import timezone
