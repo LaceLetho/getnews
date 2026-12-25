@@ -101,15 +101,17 @@ class EarningsComparer:
         ticker = str(filing["ticker"]).upper()
         filed_at = filing["filed_at"]
         metrics = self._repository.list_metrics(accession)
-        snapshot = self._select_snapshot(filing)
+        snapshot = self._select_snapshot(filing, metrics)
         eps_metric, eps_key, eps_basis = _select_eps_actual(
             metrics,
+            form_type=str(filing.get("form_type") or ""),
             period_of_report=filing.get("period_of_report"),
         )
         revenue_metric = _select_metric(
             metrics,
             "revenue",
             basis="gaap",
+            form_type=str(filing.get("form_type") or ""),
             period_of_report=filing.get("period_of_report"),
         )
 
@@ -136,29 +138,28 @@ class EarningsComparer:
         for row in rows:
             self._repository.upsert_earnings_comparison(row)
         logger.info(
-            "Compared earnings filing ticker=%s accession=%s filed_at=%s snapshot_as_of=%s",
+            "Compared earnings filing ticker=%s accession=%s filed_at=%s "
+            "snapshot_as_of=%s revenue_unit=%s eps_unit=%s",
             ticker,
             accession,
             filed_at,
             None if snapshot is None else snapshot.get("as_of"),
+            None if revenue_metric is None else revenue_metric.get("unit"),
+            None if eps_metric is None else eps_metric.get("unit"),
         )
         return rows
 
-    def _select_snapshot(self, filing: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def _select_snapshot(
+        self,
+        filing: Dict[str, Any],
+        metrics: Sequence[Dict[str, Any]],
+    ) -> Optional[Dict[str, Any]]:
         ticker = str(filing["ticker"])
         filed_at = filing["filed_at"]
-        form = base_form_type(str(filing.get("form_type") or ""))
-        period_label = "0y" if form == "10-K" else "0q"
-        snapshot = self._repository.get_consensus_snapshot_before(
-            ticker,
-            filed_at,
-            period_label=period_label,
-        )
-        if snapshot is None:
-            snapshot = self._repository.get_consensus_snapshot_before(ticker, filed_at)
-        if snapshot is None:
+        latest = self._repository.get_consensus_snapshot_before(ticker, filed_at)
+        if latest is None:
             return None
-        snapshot_as_of = _parse_datetime(snapshot.get("as_of"))
+        snapshot_as_of = _parse_datetime(latest.get("as_of"))
         filed_at_dt = _parse_datetime(filed_at)
         if snapshot_as_of is None or filed_at_dt is None or snapshot_as_of >= filed_at_dt:
             logger.warning(
@@ -168,7 +169,17 @@ class EarningsComparer:
                 filing.get("accession_number"),
             )
             return None
-        return snapshot
+        latest_rows = self._repository.list_consensus_snapshots_for_as_of(
+            ticker,
+            latest.get("as_of"),
+        )
+        if latest_rows and all(_is_empty_marker(row) for row in latest_rows):
+            return None
+        period_label = _expected_period_label(filing, metrics)
+        for row in latest_rows:
+            if str(row.get("period_label") or "") == period_label:
+                return row
+        return None
 
     def _compare_metric(
         self,
@@ -203,12 +214,14 @@ class EarningsComparer:
 def _select_eps_actual(
     metrics: Sequence[Dict[str, Any]],
     *,
+    form_type: str,
     period_of_report: Any,
 ) -> Tuple[Optional[Dict[str, Any]], str, str]:
     adjusted = _select_metric(
         metrics,
         "eps_adjusted",
         basis="non_gaap",
+        form_type=form_type,
         period_of_report=period_of_report,
     )
     if adjusted is not None and _metric_value(adjusted) is not None:
@@ -216,6 +229,7 @@ def _select_eps_actual(
     diluted = _select_metric(
         metrics,
         "eps_diluted",
+        form_type=form_type,
         period_of_report=period_of_report,
     )
     basis = "gaap" if diluted is None else str(diluted.get("basis") or "gaap")
@@ -227,6 +241,7 @@ def _select_metric(
     metric_key: str,
     *,
     basis: Optional[str] = None,
+    form_type: str = "",
     period_of_report: Any = None,
 ) -> Optional[Dict[str, Any]]:
     candidates = [
@@ -238,16 +253,88 @@ def _select_metric(
     ]
     if not candidates:
         return None
-    if period_of_report:
-        wanted = str(period_of_report)[:10]
-        same_period = [row for row in candidates if str(row.get("period_end") or "")[:10] == wanted]
-        if same_period:
-            candidates = same_period
-    ranked = sorted(
-        candidates,
-        key=lambda row: SOURCE_PRIORITY.get(str(row.get("source") or ""), 99),
+    dated = [row for row in candidates if _metric_period_end(row) is not None]
+    if dated:
+        candidates = dated
+        wanted = _wanted_period_end(form_type, period_of_report, candidates)
+        if wanted is not None:
+            same_period = [row for row in candidates if _metric_period_end(row) == wanted]
+            if same_period:
+                candidates = same_period
+    best_source = min(SOURCE_PRIORITY.get(str(row.get("source") or ""), 99) for row in candidates)
+    same_source = [
+        row
+        for row in candidates
+        if SOURCE_PRIORITY.get(str(row.get("source") or ""), 99) == best_source
+    ]
+    same_source.sort(key=lambda row: _metric_period_end(row) or "", reverse=True)
+    return same_source[0]
+
+
+def _wanted_period_end(
+    form_type: str,
+    period_of_report: Any,
+    candidates: Sequence[Dict[str, Any]],
+) -> Optional[str]:
+    """Return the financial period to match, never the 8-K announcement date."""
+    form = base_form_type(form_type)
+    report_period = _date_text(period_of_report)
+    if form in EARNINGS_CURRENT_FORMS:
+        dated = [_metric_period_end(row) for row in candidates]
+        unique = {item for item in dated if item}
+        if len(unique) == 1:
+            return next(iter(unique))
+        if report_period and report_period in unique:
+            return report_period
+        return None
+    return report_period
+
+
+def _expected_period_label(
+    filing: Dict[str, Any],
+    metrics: Sequence[Dict[str, Any]],
+) -> str:
+    form = base_form_type(str(filing.get("form_type") or ""))
+    if form == "10-K":
+        return "0y"
+    if form == "10-Q":
+        return "0q"
+    duration = _metric_duration_days(metrics)
+    if duration is not None and duration >= 300:
+        return "0y"
+    return "0q"
+
+
+def _metric_duration_days(metrics: Sequence[Dict[str, Any]]) -> Optional[int]:
+    for row in metrics:
+        start = _date_text(row.get("period_start"))
+        end = _metric_period_end(row)
+        if start and end:
+            try:
+                started = datetime.fromisoformat(start).date()
+                ended = datetime.fromisoformat(end).date()
+            except ValueError:
+                continue
+            return (ended - started).days
+    return None
+
+
+def _is_empty_marker(snapshot: Dict[str, Any]) -> bool:
+    return (
+        snapshot.get("period_label") in (None, "")
+        and snapshot.get("eps_avg") is None
+        and snapshot.get("revenue_avg") is None
     )
-    return ranked[0]
+
+
+def _metric_period_end(metric: Dict[str, Any]) -> Optional[str]:
+    return _date_text(metric.get("period_end"))
+
+
+def _date_text(value: Any) -> Optional[str]:
+    if value is None or value == "":
+        return None
+    return str(value)[:10]
 
 
 def _classify(

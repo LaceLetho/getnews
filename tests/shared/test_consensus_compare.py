@@ -128,15 +128,17 @@ def _insert_metric(
     *,
     basis: str,
     source: str,
-    period_end: str = "2026-07-26",
+    period_end: Optional[str] = "2026-07-26",
+    unit: Optional[str] = "USD",
+    period_start: Optional[str] = None,
 ) -> None:
     repository.upsert_metric(
         {
             "accession_number": accession_number,
             "metric_key": metric_key,
             "value": value,
-            "unit": "USD",
-            "period_start": None,
+            "unit": unit,
+            "period_start": period_start,
             "period_end": period_end,
             "basis": basis,
             "source": source,
@@ -597,5 +599,184 @@ def test_inline_threshold_is_configurable(tmp_path: Path):
         )
         wide_eps = next(row for row in wide_rows if row["metric_key"] == "eps_diluted")
         assert wide_eps["status"] == "inline"
+    finally:
+        data_manager.close()
+
+
+def test_quarterly_filing_does_not_fall_back_to_annual_consensus(tmp_path: Path):
+    data_manager, repository = _build_repository(tmp_path / "no_period_fallback.db")
+    try:
+        repository.insert_consensus_snapshot(
+            {
+                "ticker": "NVDA",
+                "as_of": "2026-08-20T00:00:00",
+                "period_label": "0y",
+                "eps_avg": 4.20,
+                "revenue_avg": 180.0,
+                "source": "yfinance",
+            }
+        )
+        _insert_filing(
+            repository,
+            accession_number=TENQ_ACCESSION,
+            form_type="10-Q",
+            filed_at="2026-08-27T16:05:00",
+        )
+        _insert_metric(
+            repository,
+            TENQ_ACCESSION,
+            "revenue",
+            46.7,
+            basis="gaap",
+            source="xbrl",
+        )
+        _insert_metric(
+            repository,
+            TENQ_ACCESSION,
+            "eps_diluted",
+            1.05,
+            basis="gaap",
+            source="xbrl",
+            unit="USD/share",
+        )
+        rows = EarningsComparer(repository).compare_filing(repository.get_filing(TENQ_ACCESSION))
+        by_key = {row["metric_key"]: row for row in rows}
+        assert by_key["eps_diluted"]["status"] == "no_consensus"
+        assert by_key["eps_diluted"]["consensus"] is None
+        assert by_key["revenue"]["status"] == "no_consensus"
+        assert by_key["revenue"]["actual"] == 46.7
+    finally:
+        data_manager.close()
+
+
+def test_newer_empty_marker_supersedes_older_quarterly_snapshot(tmp_path: Path):
+    data_manager, repository = _build_repository(tmp_path / "empty_supersedes.db")
+    try:
+        repository.insert_consensus_snapshot(
+            {
+                "ticker": "NVDA",
+                "as_of": "2026-08-20T00:00:00",
+                "period_label": "0q",
+                "eps_avg": 1.01,
+                "revenue_avg": 45.0,
+                "source": "yfinance",
+            }
+        )
+        repository.insert_consensus_snapshot(
+            {
+                "ticker": "NVDA",
+                "as_of": "2026-08-26T12:00:00",
+                "period_label": None,
+                "eps_avg": None,
+                "revenue_avg": None,
+                "source": "yfinance",
+            }
+        )
+        _insert_filing(
+            repository,
+            accession_number=NVDA_ACCESSION,
+            form_type="8-K",
+            filed_at="2026-08-27T16:05:00",
+            items=["2.02"],
+            period_of_report="2026-08-26",
+        )
+        _insert_metric(
+            repository,
+            NVDA_ACCESSION,
+            "revenue",
+            46.7,
+            basis="gaap",
+            source="exhibit",
+            period_end="2026-07-26",
+        )
+        _insert_metric(
+            repository,
+            NVDA_ACCESSION,
+            "eps_adjusted",
+            1.05,
+            basis="non_gaap",
+            source="exhibit",
+            period_end="2026-07-26",
+            unit="USD/share",
+        )
+        rows = EarningsComparer(repository).compare_filing(repository.get_filing(NVDA_ACCESSION))
+        by_key = {row["metric_key"]: row for row in rows}
+        assert by_key["eps_adjusted"]["status"] == "no_consensus"
+        assert by_key["eps_adjusted"]["consensus"] is None
+        assert by_key["revenue"]["status"] == "no_consensus"
+        assert by_key["revenue"]["snapshot_as_of"] is None
+    finally:
+        data_manager.close()
+
+
+def test_compare_uses_metric_period_end_and_reported_unit_not_announcement_date(
+    tmp_path: Path,
+):
+    data_manager, repository = _build_repository(tmp_path / "period_unit.db")
+    try:
+        repository.insert_consensus_snapshot(
+            {
+                "ticker": "NVDA",
+                "as_of": "2026-08-20T00:00:00",
+                "period_label": "0q",
+                "eps_avg": 1.01,
+                "revenue_avg": 45.0,
+                "source": "yfinance",
+            }
+        )
+        _insert_filing(
+            repository,
+            accession_number=NVDA_ACCESSION,
+            form_type="8-K",
+            filed_at="2026-08-27T16:05:00",
+            items=["2.02"],
+            period_of_report="2026-08-26",
+        )
+        _insert_metric(
+            repository,
+            NVDA_ACCESSION,
+            "revenue",
+            12.0,
+            basis="gaap",
+            source="exhibit",
+            period_end="2026-04-26",
+            unit="EUR",
+        )
+        _insert_metric(
+            repository,
+            NVDA_ACCESSION,
+            "revenue",
+            46.7,
+            basis="gaap",
+            source="exhibit",
+            period_end="2026-07-26",
+            unit="EUR",
+        )
+        _insert_metric(
+            repository,
+            NVDA_ACCESSION,
+            "eps_adjusted",
+            1.05,
+            basis="non_gaap",
+            source="exhibit",
+            period_end="2026-07-26",
+            unit="EUR/share",
+        )
+        metrics = {
+            (row["metric_key"], str(row.get("period_end") or "")[:10]): row
+            for row in repository.list_metrics(NVDA_ACCESSION)
+        }
+        assert metrics[("revenue", "2026-07-26")]["unit"] == "EUR"
+        assert metrics[("eps_adjusted", "2026-07-26")]["unit"] == "EUR/share"
+        rows = EarningsComparer(repository).compare_filing(repository.get_filing(NVDA_ACCESSION))
+        by_key = {row["metric_key"]: row for row in rows}
+        assert by_key["revenue"]["actual"] == 46.7
+        assert by_key["revenue"]["consensus"] == 45.0
+        assert by_key["revenue"]["status"] == "beat"
+        assert by_key["eps_adjusted"]["actual"] == 1.05
+        filing = repository.get_filing(NVDA_ACCESSION)
+        assert filing is not None
+        assert str(filing["period_of_report"])[:10] == "2026-08-26"
+        assert str(filing["period_of_report"])[:10] != "2026-07-26"
     finally:
         data_manager.close()
