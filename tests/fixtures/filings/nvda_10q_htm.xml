@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:us-gaap="http://fasb.org/us-gaap/2024" xmlns:iso4217="http://www.xbrl.org/2003/iso4217">
+  <xbrli:context id="qtd">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://www.sec.gov/CIK">0001045810</xbrli:identifier>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:startDate>2026-04-27</xbrli:startDate>
+      <xbrli:endDate>2026-07-26</xbrli:endDate>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>
+  <xbrli:unit id="usdPerShare">
+    <xbrli:divide>
+      <xbrli:unitNumerator><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unitNumerator>
+      <xbrli:unitDenominator><xbrli:measure>xbrli:shares</xbrli:measure></xbrli:unitDenominator>
+    </xbrli:divide>
+  </xbrli:unit>
+  <us-gaap:Revenues contextRef="qtd" unitRef="usd" decimals="0">30040000000</us-gaap:Revenues>
+  <us-gaap:EarningsPerShareDiluted contextRef="qtd" unitRef="usdPerShare" decimals="2">0.68</us-gaap:EarningsPerShareDiluted>
+  <us-gaap:GrossProfit contextRef="qtd" unitRef="usd" decimals="0">22530000000</us-gaap:GrossProfit>
+  <us-gaap:CostOfRevenue contextRef="qtd" unitRef="usd" decimals="0">7510000000</us-gaap:CostOfRevenue>
+</xbrli:xbrl>

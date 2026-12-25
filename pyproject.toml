@@ -2,7 +2,7 @@
 name = "crypto-news-analyzer"
 version = "0.1.0"
 description = "Cryptocurrency news analyzer with AI-powered insights"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 dependencies = [
     # 核心依赖
     "requests>=2.31.0",
@@ -34,6 +34,7 @@ dependencies = [
     
     # JSON处理增强
     "orjson>=3.8.0",
+    "edgartools>=6.7.0",
     
     # HTTP API服务
     "fastapi>=0.100.0",
@@ -74,7 +75,7 @@ max-line-length = 100
 extend-ignore = ["E203", "W503"]
 
 [tool.mypy]
-python_version = "3.9"
+python_version = "3.11"
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = false

@@ -1,0 +1,50 @@
+<?xml version="1.0"?>
+<edgarSubmission xmlns="http://www.sec.gov/edgar/ownership" xmlns:com="http://www.sec.gov/edgar/common">
+  <headerData>
+    <submissionType>144</submissionType>
+    <filerInfo>
+      <filer>
+        <filerCredentials>
+          <cik>0001197649</cik>
+        </filerCredentials>
+      </filer>
+    </filerInfo>
+  </headerData>
+  <formData>
+    <issuerInfo>
+      <issuerCik>0001045810</issuerCik>
+      <issuerName>NVIDIA CORP</issuerName>
+      <nameOfPersonForWhoseAccountTheSecuritiesAreToBeSold>Kress Colette</nameOfPersonForWhoseAccountTheSecuritiesAreToBeSold>
+      <relationshipsToIssuer>
+        <relationshipToIssuer>Officer</relationshipToIssuer>
+      </relationshipsToIssuer>
+      <issuerAddress>
+        <com:street1>2788 San Tomas Expressway</com:street1>
+        <com:city>Santa Clara</com:city>
+        <com:stateOrCountry>CA</com:stateOrCountry>
+        <com:zipCode>95051</com:zipCode>
+      </issuerAddress>
+    </issuerInfo>
+    <securitiesInformation>
+      <securitiesClassTitle>Common Stock</securitiesClassTitle>
+      <brokerOrMarketmakerDetails>
+        <name>Goldman Sachs</name>
+        <address>
+          <com:street1>200 West Street</com:street1>
+          <com:city>New York</com:city>
+          <com:stateOrCountry>NY</com:stateOrCountry>
+          <com:zipCode>10282</com:zipCode>
+        </address>
+      </brokerOrMarketmakerDetails>
+      <noOfUnitsSold>10000</noOfUnitsSold>
+      <aggregateMarketValue>1400000.00</aggregateMarketValue>
+      <noOfUnitsOutstanding>2400000000</noOfUnitsOutstanding>
+      <approxSaleDate>12/01/2026</approxSaleDate>
+      <securitiesExchangeName>NASDAQ</securitiesExchangeName>
+    </securitiesInformation>
+    <noticeSignature>
+      <noticeDate>11/20/2026</noticeDate>
+      <signature>/s/ Colette Kress</signature>
+    </noticeSignature>
+  </formData>
+</edgarSubmission>

@@ -83,6 +83,22 @@ def extra_submissions_url(filename: str) -> str:
     return f"{SEC_DATA_BASE}/submissions/{filename.lstrip('/')}"
 
 
+def companyfacts_url(cik: str) -> str:
+    """Return the XBRL companyfacts JSON URL for a CIK."""
+    return f"{SEC_DATA_BASE}/api/xbrl/companyfacts/CIK{normalize_cik(cik)}.json"
+
+
+def accession_directory_url(cik: str, accession_number: str) -> str:
+    """Return the Archives directory URL for one accession."""
+    accession_path = str(accession_number).replace("-", "")
+    return f"https://www.sec.gov/Archives/edgar/data/{cik_path_id(cik)}/{accession_path}/"
+
+
+def filing_index_url(cik: str, accession_number: str) -> str:
+    """Return the Archives `index.json` URL for one accession."""
+    return f"{accession_directory_url(cik, accession_number)}index.json"
+
+
 def normalize_cik(cik: str) -> str:
     """Pad a CIK to the 10-digit EDGAR form."""
     digits = "".join(ch for ch in str(cik) if ch.isdigit())
@@ -165,9 +181,17 @@ class EdgarClient:
         """Fetch one additional submissions page listed under filings.files."""
         return self.get_json(extra_submissions_url(filename))
 
+    def fetch_companyfacts(self, cik: str) -> Dict[str, Any]:
+        """Fetch `api/xbrl/companyfacts/CIK##########.json` for one issuer."""
+        return self.get_json(companyfacts_url(cik))
+
+    def fetch_filing_index(self, cik: str, accession_number: str) -> Dict[str, Any]:
+        """Fetch the Archives index for one accession."""
+        return self.get_json(filing_index_url(cik, accession_number))
+
     def get_json(self, url: str) -> Dict[str, Any]:
         """GET a JSON document from SEC, honoring identity and rate limits."""
-        response = self._request(url)
+        response = self._request(url, accept="application/json")
         try:
             payload = response.json()
         except ValueError as exc:
@@ -184,7 +208,12 @@ class EdgarClient:
             )
         return payload
 
-    def _request(self, url: str) -> httpx.Response:
+    def get_text(self, url: str) -> str:
+        """GET an HTML, XML, or text document from SEC."""
+        response = self._request(url, accept="*/*")
+        return response.text
+
+    def _request(self, url: str, accept: str = "application/json") -> httpx.Response:
         attempt = 0
         while True:
             self._rate_limiter.wait()
@@ -195,7 +224,7 @@ class EdgarClient:
                     trust_env=False,
                     headers={
                         "User-Agent": self.identity,
-                        "Accept": "application/json",
+                        "Accept": accept,
                     },
                 ) as client:
                     response = client.get(url)
