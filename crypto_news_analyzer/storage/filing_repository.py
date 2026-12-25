@@ -190,15 +190,21 @@ def seed_filing_issuers_if_empty(
         return False
 
     now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+    conflict_sql = (
+        "ON CONFLICT (ticker) DO NOTHING"
+        if backend == "postgres"
+        else "ON CONFLICT(ticker) DO NOTHING"
+    )
     for issuer in seed_rows:
         cursor.execute(
             _sql_for_backend(
-                """
+                f"""
                 INSERT INTO filing_issuers (
                     ticker, cik, name, exchange, filer_kind, enabled,
                     fiscal_year_end, created_at, updated_at
                 )
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                {conflict_sql}
                 """,
                 backend,
             ),
@@ -431,10 +437,21 @@ class FilingRepository:
 
     def upsert_metric(self, metric: Dict[str, Any]) -> None:
         """Insert or replace one extracted filing metric."""
-        conflict = self._conflict_update(
-            "accession_number, metric_key, basis, period_end, source",
-            ("value", "unit", "period_start"),
-        )
+        excluded = "EXCLUDED" if self._data.backend == "postgres" else "excluded"
+        if self._data.backend == "postgres":
+            conflict = (
+                "ON CONFLICT (accession_number, metric_key, basis, "
+                "(COALESCE(period_end, DATE '0001-01-01')), source) "
+                f"DO UPDATE SET value = {excluded}.value, unit = {excluded}.unit, "
+                f"period_start = {excluded}.period_start"
+            )
+        else:
+            conflict = (
+                "ON CONFLICT(accession_number, metric_key, basis, "
+                "ifnull(period_end, ''), source) "
+                f"DO UPDATE SET value = {excluded}.value, unit = {excluded}.unit, "
+                f"period_start = {excluded}.period_start"
+            )
         self._execute(
             f"""
             INSERT INTO filing_metrics (

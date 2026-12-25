@@ -100,8 +100,17 @@ def postgres_filing_schema_statements() -> List[str]:
             period_end DATE,
             basis TEXT NOT NULL DEFAULT 'gaap',
             source TEXT NOT NULL,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            UNIQUE (accession_number, metric_key, basis, period_end, source)
+            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """,
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_filing_metrics_identity
+        ON filing_metrics (
+            accession_number,
+            metric_key,
+            basis,
+            (COALESCE(period_end, DATE '0001-01-01')),
+            source
         )
         """,
         """
@@ -323,8 +332,17 @@ def sqlite_filing_schema_statements() -> List[str]:
             period_end DATE,
             basis TEXT NOT NULL DEFAULT 'gaap',
             source TEXT NOT NULL,
-            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            UNIQUE (accession_number, metric_key, basis, period_end, source)
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """,
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_filing_metrics_identity
+        ON filing_metrics (
+            accession_number,
+            metric_key,
+            basis,
+            ifnull(period_end, ''),
+            source
         )
         """,
         """

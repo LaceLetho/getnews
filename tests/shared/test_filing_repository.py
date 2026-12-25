@@ -139,6 +139,8 @@ def test_filing_schema_postgres_bootstrap_executes_expected_ddl(monkeypatch):
         assert "items JSONB NOT NULL DEFAULT '[]'::jsonb" in executed_sql
         assert "filer_kind TEXT NOT NULL DEFAULT 'domestic'" in executed_sql
         assert "UNIQUE (ticker, fiscal_year, fiscal_quarter)" in executed_sql
+        assert "COALESCE(period_end, DATE '0001-01-01')" in executed_sql
+        assert "ON CONFLICT (ticker) DO NOTHING" in executed_sql
     finally:
         manager.close()
 
@@ -149,6 +151,7 @@ def test_filing_schema_postgres_migration_is_additive_only():
         assert f"CREATE TABLE IF NOT EXISTS {table_name}" in migration_sql
     assert "cik TEXT NOT NULL" in migration_sql
     assert "accession_number TEXT PRIMARY KEY" in migration_sql
+    assert "COALESCE(period_end, DATE '0001-01-01')" in migration_sql
     assert "JSONB" in migration_sql
     forbidden_tokens = [
         "DROP TABLE",
@@ -230,6 +233,31 @@ def test_issuer_seed_does_not_overwrite_database_after_bootstrap(tmp_path: Path)
         data_manager.close()
 
 
+def test_issuer_seed_inserts_are_conflict_safe(tmp_path: Path):
+    db_path = tmp_path / "issuer_seed_conflict.db"
+    data_manager, repository = _build_repository(db_path)
+    try:
+        connection = sqlite3.connect(db_path)
+        try:
+            connection.execute("""
+                INSERT INTO filing_issuers (
+                    ticker, cik, name, exchange, filer_kind, enabled,
+                    fiscal_year_end, created_at, updated_at
+                )
+                VALUES ('NVDA', '0001045810', 'NVIDIA Corp', 'Nasdaq', 'domestic', 1,
+                        '0131', '2026-01-01T00:00:00', '2026-01-01T00:00:00')
+                ON CONFLICT(ticker) DO NOTHING
+                """)
+            connection.commit()
+            count = connection.execute("SELECT COUNT(*) FROM filing_issuers").fetchone()[0]
+        finally:
+            connection.close()
+        assert count == 14
+        assert repository.bootstrap_issuers_if_empty() is False
+    finally:
+        data_manager.close()
+
+
 def test_filing_insert_is_idempotent_by_accession(tmp_path: Path):
     data_manager, repository = _build_repository(tmp_path / "filing_idempotent.db")
     try:
@@ -289,12 +317,52 @@ def test_persistence_helpers_round_trip_sections_metrics_and_cursors(tmp_path: P
         section = repository.get_section("0001045810-26-000010", "risk_factors")
         assert section is not None
         assert section["text_hash"] == "abc123"
+        repository.upsert_metric(
+            {
+                "accession_number": "0001045810-26-000010",
+                "metric_key": "revenue",
+                "value": 101.0,
+                "unit": "USD",
+                "period_start": "2026-04-27",
+                "period_end": "2026-07-26",
+                "basis": "gaap",
+                "source": "xbrl",
+            }
+        )
         metrics = repository.list_metrics("0001045810-26-000010")
+        assert len(metrics) == 1
         assert metrics[0]["metric_key"] == "revenue"
-        assert metrics[0]["value"] == 100.5
+        assert metrics[0]["value"] == 101.0
         cursor = repository.get_filing_cursor("NVDA", "10-Q")
         assert cursor is not None
         assert cursor["last_accession"] == "0001045810-26-000010"
+        repository.upsert_metric(
+            {
+                "accession_number": "0001045810-26-000010",
+                "metric_key": "eps_diluted",
+                "value": 1.01,
+                "unit": "USD",
+                "basis": "gaap",
+                "source": "xbrl",
+            }
+        )
+        repository.upsert_metric(
+            {
+                "accession_number": "0001045810-26-000010",
+                "metric_key": "eps_diluted",
+                "value": 1.05,
+                "unit": "USD",
+                "basis": "gaap",
+                "source": "xbrl",
+            }
+        )
+        null_period_metrics = [
+            row
+            for row in repository.list_metrics("0001045810-26-000010")
+            if row["metric_key"] == "eps_diluted"
+        ]
+        assert len(null_period_metrics) == 1
+        assert null_period_metrics[0]["value"] == 1.05
         assert repository.update_filing_processing_status(
             "0001045810-26-000010", "failed", "parse error"
         )
