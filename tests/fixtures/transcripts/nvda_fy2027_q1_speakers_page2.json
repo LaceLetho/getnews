@@ -1,0 +1,25 @@
+{
+  "eventId": "nvda-fy2027-q1",
+  "ticker": "NVDA",
+  "eventTitle": "Nvidia Corp Q1 FY2027 Earnings Call",
+  "callDate": "2026-05-20T00:00:00+00:00",
+  "fiscalYear": 2027,
+  "fiscalQuarter": 1,
+  "turnCount": 1,
+  "totalTurnCount": 2,
+  "offset": 1,
+  "hasMore": false,
+  "isFiledRecord": false,
+  "hasSpeakerLabels": true,
+  "data": [
+    {
+      "speakerIndex": 2,
+      "speakerName": "Jensen Huang",
+      "speakerRole": "CEO",
+      "text": "Q1 was a strong start to fiscal 2027.",
+      "startSeconds": 8.0,
+      "endSeconds": 16.0
+    }
+  ],
+  "corrections": []
+}

@@ -1,0 +1,18 @@
+{
+  "symbol": "NVDA",
+  "quarter": "2027Q1",
+  "transcript": [
+    {
+      "speaker": "Operator",
+      "title": "Operator",
+      "content": "Welcome to NVIDIA's first quarter fiscal 2027 earnings call.",
+      "sentiment": "0.1"
+    },
+    {
+      "speaker": "Jensen Huang",
+      "title": "CEO",
+      "content": "Q1 was a strong start to fiscal 2027.",
+      "sentiment": "0.6"
+    }
+  ]
+}

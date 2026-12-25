@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "not_found",
+    "message": "No earnings call is stored for this fiscal quarter.",
+    "status": 404
+  }
+}
