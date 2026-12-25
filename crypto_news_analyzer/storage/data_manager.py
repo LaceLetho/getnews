@@ -28,6 +28,7 @@ from ..models import ContentItem, CrawlStatus, StorageConfig
 from ..domain.models import ACTIVE_INGESTION_JOB_STATUSES, DataSource
 from ..utils.logging import get_log_manager
 from ..utils.errors import StorageError, UnsupportedBackendError
+from .filing_schema import ensure_filing_schema
 from .postgres_connection import connect_postgres_with_retry
 
 logger = get_log_manager().get_logger(__name__)
@@ -430,6 +431,10 @@ class DataManager:
                     )
                 """)
 
+            ensure_filing_schema(cursor, self.backend)
+            from .filing_repository import seed_filing_issuers_if_empty
+
+            seed_filing_issuers_if_empty(cursor, self.backend)
             self._ensure_crawl_status_rest_results(cursor)
             self._ensure_datasources_without_purpose(cursor)
             conn.commit()
