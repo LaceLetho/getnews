@@ -217,7 +217,7 @@ def _in_pre_filing_window(
     if next_earnings_date is None:
         return False
     delta = (next_earnings_date - today).days
-    return delta <= window_days
+    return 0 <= delta <= window_days
 
 
 def _parse_datetime(value: Any) -> Optional[datetime]:

@@ -253,6 +253,27 @@ def test_pre_filing_window_allows_denser_same_day_snapshot(tmp_path: Path):
         data_manager.close()
 
 
+def test_past_earnings_date_falls_back_to_daily_cadence(tmp_path: Path):
+    data_manager, repository = _build_repository(tmp_path / "past_earnings.db")
+    clock = {"now": datetime(2026, 8, 20, 9, 0, tzinfo=timezone.utc)}
+    try:
+        payload = _load_json("nvda_yfinance.json")
+        payload["calendar"]["Earnings Date"] = ["2026-08-10"]
+        snapshotter = ConsensusSnapshotter(
+            repository,
+            _client_for(payload),
+            now_fn=lambda: clock["now"],
+        )
+        first = snapshotter.snapshot_enabled_issuers()
+        clock["now"] = datetime(2026, 8, 20, 15, 0, tzinfo=timezone.utc)
+        second = snapshotter.snapshot_enabled_issuers()
+        assert first.snapshotted == 1
+        assert second.skipped == 1
+        assert repository.count_consensus_snapshots("NVDA") == 4
+    finally:
+        data_manager.close()
+
+
 def test_nasdaq_check_uses_fixture_json_and_does_not_replace_yfinance(tmp_path: Path):
     data_manager, repository = _build_repository(tmp_path / "nasdaq.db")
     seen = []
