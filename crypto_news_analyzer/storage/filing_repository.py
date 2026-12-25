@@ -558,6 +558,58 @@ class FilingRepository:
         row = self._fetchone(query, tuple(params))
         return None if row is None else self._serialize_snapshot(row)
 
+    def get_latest_consensus_snapshot(self, ticker: str) -> Optional[Dict[str, Any]]:
+        """Return the most recent stored snapshot for one issuer, or None."""
+        row = self._fetchone(
+            """
+            SELECT * FROM consensus_snapshots
+            WHERE ticker = ?
+            ORDER BY as_of DESC, id DESC
+            LIMIT 1
+            """,
+            (ticker.upper(),),
+        )
+        return None if row is None else self._serialize_snapshot(row)
+
+    def list_consensus_snapshots_for_as_of(
+        self,
+        ticker: str,
+        as_of: Any,
+    ) -> List[Dict[str, Any]]:
+        """Return every snapshot row captured at one as_of timestamp."""
+        rows = self._fetchall(
+            """
+            SELECT * FROM consensus_snapshots
+            WHERE ticker = ? AND as_of = ?
+            ORDER BY id ASC
+            """,
+            (ticker.upper(), self._dt_to_db(as_of)),
+        )
+        return [self._serialize_snapshot(row) for row in rows]
+
+    def count_consensus_snapshots(self, ticker: Optional[str] = None) -> int:
+        """Return how many consensus snapshot rows are stored."""
+        if ticker is None:
+            row = self._fetchone("SELECT COUNT(*) AS count FROM consensus_snapshots")
+        else:
+            row = self._fetchone(
+                "SELECT COUNT(*) AS count FROM consensus_snapshots WHERE ticker = ?",
+                (ticker.upper(),),
+            )
+        return _count_from_row(row)
+
+    def list_earnings_comparisons(self, accession_number: str) -> List[Dict[str, Any]]:
+        """Return comparison rows for one accession."""
+        rows = self._fetchall(
+            """
+            SELECT * FROM earnings_comparisons
+            WHERE accession_number = ?
+            ORDER BY metric_key ASC
+            """,
+            (accession_number,),
+        )
+        return [self._serialize_comparison(row) for row in rows]
+
     def upsert_earnings_comparison(self, comparison: Dict[str, Any]) -> None:
         """Insert or replace one earnings comparison metric row."""
         conflict = self._conflict_update(
