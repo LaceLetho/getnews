@@ -27,6 +27,7 @@ BASELINE_SAME_FORM = "prior_same_form"
 BASELINE_LATEST_10K = "latest_10k"
 STATUS_COMPLETE = "complete"
 STATUS_NO_BASELINE = "no_baseline"
+STATUS_MISSING_SECTION = "missing_section"
 
 TFIDF_RECALL_THRESHOLD = 0.08
 UNCHANGED_SCORE = 92.0
@@ -135,6 +136,27 @@ class RiskDiffer:
         prior_accession = str(prior_filing["accession_number"])
         prior_section = self._repository.get_section(prior_accession, RISK_SECTION_KEY)
         prior_text = "" if prior_section is None else str(prior_section.get("text") or "")
+        if base in {"10-K", "20-F"} and not current_text.strip():
+            payload = {
+                "ticker": ticker,
+                "form_type": form_type,
+                "current_accession": accession,
+                "prior_accession": prior_accession,
+                "added": [],
+                "removed": [],
+                "changed": [],
+                "unchanged_count": 0,
+                "baseline_kind": baseline_kind,
+                "status": STATUS_MISSING_SECTION,
+            }
+            self._repository.upsert_risk_diff(payload)
+            logger.info(
+                "Stored risk diff ticker=%s accession=%s status=%s",
+                ticker,
+                accession,
+                STATUS_MISSING_SECTION,
+            )
+            return payload
         treat_as_unchanged = base == "10-Q" and _quarter_has_no_restated_risks(current_text)
 
         if treat_as_unchanged:

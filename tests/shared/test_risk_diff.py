@@ -315,6 +315,35 @@ def test_ant_without_periodic_report_does_not_crash(tmp_path: Path):
         data_manager.close()
 
 
+def test_missing_tenk_section_is_not_stored_as_complete_deletion(tmp_path: Path):
+    data_manager, repository = _build_repository(tmp_path / "missing_10k.db")
+    try:
+        _insert_processed(
+            repository,
+            accession_number="0001045810-25-000010",
+            form_type="10-K",
+            filed_at="2025-02-26T16:00:00",
+            risk_text=_read("risk_prior_10k.txt"),
+        )
+        _insert_processed(
+            repository,
+            accession_number="0001045810-26-000010",
+            form_type="10-K",
+            filed_at="2026-02-25T16:00:00",
+            risk_text=None,
+        )
+        RiskDiffer(repository).diff_processed_filings()
+        stored = repository.get_risk_diff("0001045810-26-000010")
+        assert stored is not None
+        assert stored["status"] == "missing_section"
+        assert stored["prior_accession"] == "0001045810-25-000010"
+        assert stored["added"] == []
+        assert stored["removed"] == []
+        assert stored["changed"] == []
+    finally:
+        data_manager.close()
+
+
 def test_first_periodic_report_stores_no_baseline(tmp_path: Path):
     data_manager, repository = _build_repository(tmp_path / "first_10k.db")
     try:
