@@ -1,0 +1,37 @@
+{
+  "cik": "0002130357",
+  "name": "Anthropic, PBC",
+  "filings": {
+    "recent": {
+      "accessionNumber": [
+        "0002130357-26-000020",
+        "0002130357-26-000010"
+      ],
+      "filingDate": [
+        "2026-12-10",
+        "2026-12-01"
+      ],
+      "reportDate": [
+        "2026-12-10",
+        "2026-12-01"
+      ],
+      "acceptanceDateTime": [
+        "2026-12-10T18:00:00.000Z",
+        "2026-12-01T18:00:00.000Z"
+      ],
+      "form": [
+        "4",
+        "8-K"
+      ],
+      "items": [
+        "",
+        "8.01,9.01"
+      ],
+      "primaryDocument": [
+        "form4.xml",
+        "ant-8k.htm"
+      ]
+    },
+    "files": []
+  }
+}
