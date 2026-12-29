@@ -455,19 +455,25 @@ class ConfigManager:
         try:
             storage_path = Path(path)
 
-            # 确保父目录可以创建
-            storage_path.parent.mkdir(parents=True, exist_ok=True)
-
-            # 检查是否有写权限
             if storage_path.exists():
                 if not os.access(storage_path, os.W_OK):
                     self.logger.error(f"存储路径无写权限: {path}")
                     return False
-            else:
-                # 检查父目录写权限
-                if not os.access(storage_path.parent, os.W_OK):
-                    self.logger.error(f"存储目录无写权限: {storage_path.parent}")
-                    return False
+                return True
+
+            ancestor = storage_path.parent
+            while not ancestor.exists():
+                if ancestor.parent == ancestor:
+                    break
+                ancestor = ancestor.parent
+
+            if not ancestor.exists() or not ancestor.is_dir():
+                self.logger.error(f"存储目录无效: {storage_path.parent}")
+                return False
+
+            if not os.access(ancestor, os.W_OK):
+                self.logger.error(f"存储目录无写权限: {ancestor}")
+                return False
 
             return True
 

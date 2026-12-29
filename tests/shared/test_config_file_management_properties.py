@@ -23,10 +23,8 @@ import pytest
 from crypto_news_analyzer.config.llm_registry import PROVIDERS
 from crypto_news_analyzer.config.manager import ConfigManager
 
-
 VALID_MODEL_CONFIGS = [
-    {"provider": provider, "name": "example-model", "options": {}}
-    for provider in PROVIDERS
+    {"provider": provider, "name": "example-model", "options": {}} for provider in PROVIDERS
 ]
 
 VALID_MARKET_MODEL_CONFIGS = [
@@ -59,9 +57,7 @@ def valid_url(draw):
             max_size=3,
         )
     )
-    domain = ".".join(domain_parts) + draw(
-        st.sampled_from([".com", ".org", ".net", ".io"])
-    )
+    domain = ".".join(domain_parts) + draw(st.sampled_from([".com", ".org", ".net", ".io"]))
 
     # 路径部分（可选）
     path_parts = draw(
@@ -86,9 +82,7 @@ def valid_rss_source(draw):
     # 生成非空白字符的名称
     name = draw(
         st.text(
-            alphabet=st.characters(
-                whitelist_categories=("Lu", "Ll", "Nd", "Pc"), min_codepoint=32
-            ),
+            alphabet=st.characters(whitelist_categories=("Lu", "Ll", "Nd", "Pc"), min_codepoint=32),
             min_size=1,
             max_size=50,
         )
@@ -130,9 +124,7 @@ def valid_x_source(draw):
     # 生成非空白字符的名称
     name = draw(
         st.text(
-            alphabet=st.characters(
-                whitelist_categories=("Lu", "Ll", "Nd", "Pc"), min_codepoint=32
-            ),
+            alphabet=st.characters(whitelist_categories=("Lu", "Ll", "Nd", "Pc"), min_codepoint=32),
             min_size=1,
             max_size=50,
         )
@@ -153,9 +145,7 @@ def valid_rest_api_source(draw):
     # 生成非空白字符的名称
     name = draw(
         st.text(
-            alphabet=st.characters(
-                whitelist_categories=("Lu", "Ll", "Nd", "Pc"), min_codepoint=32
-            ),
+            alphabet=st.characters(whitelist_categories=("Lu", "Ll", "Nd", "Pc"), min_codepoint=32),
             min_size=1,
             max_size=50,
         )
@@ -204,9 +194,9 @@ def valid_auth_config(draw):
 
 
 @st.composite
-def valid_storage_config(draw):
+def valid_storage_config(draw, database_dir: str):
     """生成有效的存储配置"""
-    # 生成安全的文件路径
+    # 生成安全的文件路径，并限制在测试临时目录内
     path_parts = draw(
         st.lists(
             st.text(
@@ -218,7 +208,7 @@ def valid_storage_config(draw):
             max_size=3,
         )
     )
-    database_path = "./" + "/".join(path_parts) + "/crypto_news.db"
+    database_path = os.path.join(database_dir, *path_parts, "crypto_news.db")
 
     return {
         "retention_days": draw(st.integers(min_value=1, max_value=365)),
@@ -246,30 +236,26 @@ def valid_llm_config(draw):
 
 
 @st.composite
-def valid_complete_config(draw):
+def valid_complete_config(draw, database_dir: str):
     """生成完整的有效配置"""
     return {
-        "storage": draw(valid_storage_config()),
+        "storage": draw(valid_storage_config(database_dir)),
         "llm_config": draw(valid_llm_config()),
         "rss_sources": draw(st.lists(valid_rss_source(), min_size=0, max_size=10)),
         "x_sources": draw(st.lists(valid_x_source(), min_size=0, max_size=5)),
-        "rest_api_sources": draw(
-            st.lists(valid_rest_api_source(), min_size=0, max_size=3)
-        ),
+        "rest_api_sources": draw(st.lists(valid_rest_api_source(), min_size=0, max_size=3)),
     }
 
 
 @st.composite
-def invalid_config_missing_fields(draw):
+def invalid_config_missing_fields(draw, database_dir: str):
     """生成缺少必需字段的无效配置"""
-    config = draw(valid_complete_config())
+    config = draw(valid_complete_config(database_dir))
 
     # 随机删除一些必需字段
     required_fields = ["storage", "llm_config"]
     fields_to_remove = draw(
-        st.lists(
-            st.sampled_from(required_fields), min_size=1, max_size=len(required_fields)
-        )
+        st.lists(st.sampled_from(required_fields), min_size=1, max_size=len(required_fields))
     )
 
     for field in fields_to_remove:
@@ -280,9 +266,9 @@ def invalid_config_missing_fields(draw):
 
 
 @st.composite
-def invalid_url_config(draw):
+def invalid_url_config(draw, database_dir: str):
     """生成包含无效URL的配置"""
-    config = draw(valid_complete_config())
+    config = draw(valid_complete_config(database_dir))
 
     # 生成无效URL
     invalid_urls = [
@@ -328,9 +314,10 @@ class TestConfigFileManagementProperties:
         if os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir)
 
-    @given(config_data=valid_complete_config())
+    @given(data=st.data())
     @settings(max_examples=100, deadline=None)
-    def test_config_file_creation_and_maintenance(self, config_data: Dict[str, Any]):
+    def test_config_file_creation_and_maintenance(self, data):
+        config_data = data.draw(valid_complete_config(self.temp_dir))
         """
         **属性 3: 配置文件管理 - 配置文件创建和维护**
         **验证: 需求 2.1**
@@ -361,9 +348,7 @@ class TestConfigFileManagementProperties:
         # 验证配置包含所有信息源
         if "rss_sources" in config_data:
             rss_sources = self.manager.get_rss_sources()
-            assert len(rss_sources) == len(config_data["rss_sources"]), (
-                "RSS源数量应该匹配"
-            )
+            assert len(rss_sources) == len(config_data["rss_sources"]), "RSS源数量应该匹配"
 
         if "x_sources" in config_data:
             x_sources = self.manager.get_x_sources()
@@ -371,18 +356,17 @@ class TestConfigFileManagementProperties:
 
         if "rest_api_sources" in config_data:
             api_sources = self.manager.get_rest_api_sources()
-            assert len(api_sources) == len(config_data["rest_api_sources"]), (
-                "REST API源数量应该匹配"
-            )
+            assert len(api_sources) == len(
+                config_data["rest_api_sources"]
+            ), "REST API源数量应该匹配"
 
     @given(
-        original_config=valid_complete_config(),
+        data=st.data(),
         modification_type=st.sampled_from(["llm", "sources", "storage"]),
     )
     @settings(max_examples=50, deadline=None)
-    def test_config_modification_support(
-        self, original_config: Dict[str, Any], modification_type: str
-    ):
+    def test_config_modification_support(self, data, modification_type: str):
+        original_config = data.draw(valid_complete_config(self.temp_dir))
         """
         **属性 3: 配置文件管理 - 配置修改支持**
         **验证: 需求 2.5**
@@ -408,9 +392,7 @@ class TestConfigFileManagementProperties:
                 modified_config["rss_sources"] = modified_config["rss_sources"].copy()
                 if modified_config["rss_sources"]:
                     # 修改第一个源的名称
-                    modified_config["rss_sources"][0] = modified_config["rss_sources"][
-                        0
-                    ].copy()
+                    modified_config["rss_sources"][0] = modified_config["rss_sources"][0].copy()
                     modified_config["rss_sources"][0]["name"] = (
                         "Modified " + modified_config["rss_sources"][0]["name"]
                     )
@@ -441,9 +423,7 @@ class TestConfigFileManagementProperties:
         modified_rss_count = len(modified_config.get("rss_sources", []))
 
         loaded_rss_sources = self.manager.get_rss_sources()
-        assert len(loaded_rss_sources) == modified_rss_count, (
-            "RSS源数量应该反映最新配置"
-        )
+        assert len(loaded_rss_sources) == modified_rss_count, "RSS源数量应该反映最新配置"
 
     def test_default_config_creation_when_missing(self):
         """
@@ -477,9 +457,10 @@ class TestConfigFileManagementProperties:
         # 验证默认配置的有效性
         assert self.manager.validate_config(config), "默认配置应该是有效的"
 
-    @given(config_data=valid_complete_config())
+    @given(data=st.data())
     @settings(max_examples=50, deadline=None)
-    def test_config_structure_integrity_validation(self, config_data: Dict[str, Any]):
+    def test_config_structure_integrity_validation(self, data):
+        config_data = data.draw(valid_complete_config(self.temp_dir))
         """
         **属性 3: 配置文件管理 - 结构完整性验证**
         **验证: 需求 2.13**
@@ -496,28 +477,27 @@ class TestConfigFileManagementProperties:
             incomplete_config = config_data.copy()
             del incomplete_config[field]
 
-            assert not self.manager.validate_config(incomplete_config), (
-                f"缺少必需字段 '{field}' 的配置应该验证失败"
-            )
+            assert not self.manager.validate_config(
+                incomplete_config
+            ), f"缺少必需字段 '{field}' 的配置应该验证失败"
 
         # 测试嵌套字段的完整性
         if "storage" in config_data:
             incomplete_storage = config_data.copy()
             incomplete_storage["storage"] = {}
-            assert not self.manager.validate_config(incomplete_storage), (
-                "存储配置为空时应该验证失败"
-            )
+            assert not self.manager.validate_config(
+                incomplete_storage
+            ), "存储配置为空时应该验证失败"
 
         if "auth" in config_data:
             incomplete_auth = config_data.copy()
             incomplete_auth["auth"] = {}
-            assert not self.manager.validate_config(incomplete_auth), (
-                "认证配置为空时应该验证失败"
-            )
+            assert not self.manager.validate_config(incomplete_auth), "认证配置为空时应该验证失败"
 
-    @given(config_data=invalid_config_missing_fields())
+    @given(data=st.data())
     @settings(max_examples=30, deadline=None)
-    def test_missing_fields_detection(self, config_data: Dict[str, Any]):
+    def test_missing_fields_detection(self, data):
+        config_data = data.draw(invalid_config_missing_fields(self.temp_dir))
         """
         **属性 3: 配置文件管理 - 缺失字段检测**
         **验证: 需求 2.13**
@@ -525,17 +505,16 @@ class TestConfigFileManagementProperties:
         对于任何缺少必需字段的配置，系统应该检测到并验证失败。
         """
         # 缺少必需字段的配置应该验证失败
-        assert not self.manager.validate_config(config_data), (
-            "缺少必需字段的配置应该验证失败"
-        )
+        assert not self.manager.validate_config(config_data), "缺少必需字段的配置应该验证失败"
 
         # 尝试保存无效配置应该抛出异常
         with pytest.raises(ValueError, match="配置数据验证失败"):
             self.manager.save_config(config_data)
 
-    @given(config_data=invalid_url_config())
+    @given(data=st.data())
     @settings(max_examples=30, deadline=None)
-    def test_url_format_validation(self, config_data: Dict[str, Any]):
+    def test_url_format_validation(self, data):
+        config_data = data.draw(invalid_url_config(self.temp_dir))
         """
         **属性 3: 配置文件管理 - URL格式验证**
         **验证: 需求 2.12 (相关需求)**
@@ -551,10 +530,7 @@ class TestConfigFileManagementProperties:
         # 检查RSS源URL
         for source in config_data.get("rss_sources", []):
             url = source.get("url", "")
-            if (
-                not (url.startswith("http://") or url.startswith("https://"))
-                or len(url) < 10
-            ):
+            if not (url.startswith("http://") or url.startswith("https://")) or len(url) < 10:
                 has_invalid_url = True
                 break
 
@@ -576,15 +552,12 @@ class TestConfigFileManagementProperties:
                 break
 
         if has_invalid_url:
-            assert not is_valid, (
-                f"包含无效URL的配置应该验证失败，但验证通过了。配置: {config_data}"
-            )
+            assert not is_valid, f"包含无效URL的配置应该验证失败，但验证通过了。配置: {config_data}"
 
-    @given(config_data=valid_complete_config())
+    @given(data=st.data())
     @settings(max_examples=30, deadline=None)
-    def test_config_persistence_across_manager_instances(
-        self, config_data: Dict[str, Any]
-    ):
+    def test_config_persistence_across_manager_instances(self, data):
+        config_data = data.draw(valid_complete_config(self.temp_dir))
         """
         **属性 3: 配置文件管理 - 跨实例持久化**
         **验证: 需求 2.1, 2.5**
@@ -617,9 +590,7 @@ class TestConfigFileManagementProperties:
         max_storage_mb=st.integers(min_value=1, max_value=86400),
     )
     @settings(max_examples=50, deadline=None)
-    def test_numeric_parameter_validation(
-        self, retention_days: int, max_storage_mb: int
-    ):
+    def test_numeric_parameter_validation(self, retention_days: int, max_storage_mb: int):
         """
         **属性 3: 配置文件管理 - 数值参数验证**
         **验证: 需求 2.13**
@@ -631,7 +602,7 @@ class TestConfigFileManagementProperties:
                 "retention_days": retention_days,
                 "max_storage_mb": max_storage_mb,
                 "cleanup_frequency": "daily",
-                "database_path": "./data/test.db",
+                "database_path": os.path.join(self.temp_dir, "test.db"),
             },
             "llm_config": {
                 "model": {"provider": "kimi", "name": "kimi-k2.5", "options": {}},
@@ -664,16 +635,16 @@ class TestConfigFileManagementProperties:
         invalid_retention_config: Dict[str, Any] = config.copy()
         invalid_retention_config["storage"] = config["storage"].copy()
         invalid_retention_config["storage"]["retention_days"] = 0
-        assert not self.manager.validate_config(invalid_retention_config), (
-            "retention_days为0应该验证失败"
-        )
+        assert not self.manager.validate_config(
+            invalid_retention_config
+        ), "retention_days为0应该验证失败"
 
         invalid_storage_size_config: Dict[str, Any] = config.copy()
         invalid_storage_size_config["storage"] = config["storage"].copy()
         invalid_storage_size_config["storage"]["max_storage_mb"] = 0
-        assert not self.manager.validate_config(invalid_storage_size_config), (
-            "max_storage_mb为0应该验证失败"
-        )
+        assert not self.manager.validate_config(
+            invalid_storage_size_config
+        ), "max_storage_mb为0应该验证失败"
 
 
 if __name__ == "__main__":

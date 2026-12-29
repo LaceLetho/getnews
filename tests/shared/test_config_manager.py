@@ -7,6 +7,7 @@
 import pytest
 import tempfile
 import os
+import shutil
 from typing import cast
 
 from crypto_news_analyzer.config.manager import ConfigManager
@@ -28,9 +29,8 @@ class TestConfigManager:
 
     def teardown_method(self):
         """测试后清理"""
-        if os.path.exists(self.config_path):
-            os.remove(self.config_path)
-        os.rmdir(self.temp_dir)
+        if os.path.exists(self.temp_dir):
+            shutil.rmtree(self.temp_dir)
 
     def test_create_default_config(self):
         """测试创建默认配置"""
@@ -57,7 +57,7 @@ class TestConfigManager:
                 "retention_days": 30,
                 "max_storage_mb": 1000,
                 "cleanup_frequency": "daily",
-                "database_path": "./test.db",
+                "database_path": os.path.join(self.temp_dir, "test.db"),
             },
             "llm_config": {
                 "model": {"provider": "kimi", "name": "kimi-k2.5", "options": {}},
@@ -78,9 +78,58 @@ class TestConfigManager:
 
         assert self.manager.validate_config(valid_config) is True
 
+    def test_validate_storage_path_does_not_create_directories(self):
+        """校验存储路径时不应创建目录。"""
+        missing_dir = os.path.join(self.temp_dir, "missing-storage-dir")
+        database_path = os.path.join(missing_dir, "nested", "crypto_news.db")
+
+        assert not os.path.exists(missing_dir)
+        assert self.manager.validate_storage_path(database_path) is True
+        assert not os.path.exists(missing_dir)
+
+    def test_validate_config_does_not_pollute_working_directory(self):
+        """校验配置时不应在当前工作目录创建数据库父目录。"""
+        marker = "validate-config-cwd-guard"
+        valid_config = {
+            "storage": {
+                "retention_days": 30,
+                "max_storage_mb": 1000,
+                "cleanup_frequency": "daily",
+                "database_path": f"./{marker}/nested/crypto_news.db",
+            },
+            "llm_config": {
+                "model": {"provider": "kimi", "name": "kimi-k2.5", "options": {}},
+                "fallback_models": [
+                    {
+                        "provider": "grok",
+                        "name": "grok-4-1-fast-reasoning",
+                        "options": {},
+                    }
+                ],
+                "market_model": {
+                    "provider": "grok",
+                    "name": "grok-4-1-fast-reasoning",
+                    "options": {},
+                },
+            },
+        }
+
+        try:
+            assert not os.path.exists(marker)
+            assert self.manager.validate_config(valid_config) is True
+            assert not os.path.exists(marker)
+        finally:
+            if os.path.exists(marker):
+                shutil.rmtree(marker)
+
     def test_validate_config_failure(self):
         """测试配置验证失败"""
-        invalid_config = {"storage": {"retention_days": 0, "database_path": "./test.db"}}
+        invalid_config = {
+            "storage": {
+                "retention_days": 0,
+                "database_path": os.path.join(self.temp_dir, "test.db"),
+            }
+        }
 
         assert self.manager.validate_config(invalid_config) is False
 
@@ -221,7 +270,7 @@ class TestConfigManager:
                 "retention_days": 30,
                 "max_storage_mb": 1000,
                 "cleanup_frequency": "daily",
-                "database_path": "./test.db",
+                "database_path": os.path.join(self.temp_dir, "test.db"),
                 "postgres_connect_max_attempts": 5,
             },
             "llm_config": {
