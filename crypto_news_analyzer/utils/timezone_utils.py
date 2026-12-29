@@ -58,6 +58,29 @@ def format_rfc2822_to_utc8_string(time_str: str, format_str: str = "%m-%d %H:%M"
     return time_str
 
 
+def parse_news_item_time(time_str: str) -> Optional[datetime]:
+    """
+    解析新闻条目时间并归一到东八区。
+
+    Args:
+        time_str: RFC 2822 时间，或常见的本地日期时间字符串
+
+    Returns:
+        东八区 datetime；无法解析时返回 None
+    """
+    dt = parse_rfc2822_to_utc8(time_str)
+    if dt is not None:
+        return dt
+
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            naive = datetime.strptime(time_str, fmt)
+            return naive.replace(tzinfo=UTC_PLUS_8)
+        except ValueError:
+            continue
+    return None
+
+
 def format_news_item_time(time_str: str) -> str:
     """
     将新闻条目时间格式化为东八区「月日时分」。
@@ -68,14 +91,7 @@ def format_news_item_time(time_str: str) -> str:
     Returns:
         形如「12月21日16:02」的时间；无法解析时返回原字符串
     """
-    dt = parse_rfc2822_to_utc8(time_str)
-    if dt is None:
-        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
-            try:
-                dt = datetime.strptime(time_str, fmt)
-                break
-            except ValueError:
-                continue
+    dt = parse_news_item_time(time_str)
     if dt is None:
         return time_str
     return f"{dt.month}月{dt.day}日{dt.strftime('%H:%M')}"

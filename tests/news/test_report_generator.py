@@ -239,7 +239,7 @@ class TestReportGenerator:
         sample_analyzed_data,
         sample_crawl_status,
     ):
-        """下载文件保留分类、标题、正文、时间和来源名称。"""
+        """下载文件保留标题、正文、时间和来源名称。"""
         chat_report = report_generator.generate_telegram_report(
             sample_analyzed_data,
             sample_crawl_status,
@@ -249,7 +249,6 @@ class TestReportGenerator:
             sample_crawl_status,
         )
 
-        assert "大户动向" in document
         assert "巨鲸" in document
         assert "1月1日12:00|example" in document
         assert "https://example.com/news/1" not in document
@@ -257,6 +256,122 @@ class TestReportGenerator:
         assert "85" not in document
         assert "https://example.com/news/1" in chat_report
         assert "85" in chat_report
+        assert "大户动向" in chat_report
+
+    def test_generate_document_report_omits_category_titles(
+        self,
+        report_generator,
+        sample_analyzed_data,
+        sample_crawl_status,
+    ):
+        """下载文件不包含分类标题。"""
+        document = report_generator.generate_document_report(
+            sample_analyzed_data,
+            sample_crawl_status,
+        )
+
+        assert "大户动向" not in document
+        assert "安全事件" not in document
+        assert "(2条)" not in document
+        assert "(1条)" not in document
+        assert "🐋" not in document
+        assert "巨鲸" in document
+        assert "DeFi" in document
+        assert "机构投资者" in document
+
+    def test_generate_document_report_lists_items_oldest_first(
+        self,
+        report_generator,
+        sample_crawl_status,
+    ):
+        """下载文件按时间从早到晚罗列全部消息。"""
+        later_whale = StructuredAnalysisResult(
+            time="2024-01-01 14:15",
+            category="大户动向",
+            surprise_score=75,
+            title="机构投资者增持BTC",
+            body="机构投资者增持BTC",
+            source="https://example.com/news/3",
+        )
+        earlier_security = StructuredAnalysisResult(
+            time="2024-01-01 13:30",
+            category="安全事件",
+            surprise_score=95,
+            title="某DeFi协议发现严重漏洞",
+            body="某DeFi协议发现严重漏洞",
+            source="https://example.com/news/2",
+        )
+        earliest_whale = StructuredAnalysisResult(
+            time="2024-01-01 12:00",
+            category="大户动向",
+            surprise_score=85,
+            title="某巨鲸地址转移10000 ETH到交易所",
+            body="某巨鲸地址转移10000 ETH到交易所",
+            source="https://example.com/news/1",
+        )
+        categorized = {
+            "大户动向": [later_whale, earliest_whale],
+            "安全事件": [earlier_security],
+        }
+        analyzed_data = AnalyzedData(
+            categorized_items=categorized,
+            time_window_hours=24,
+            start_time=datetime(2024, 1, 1, 0, 0),
+            end_time=datetime(2024, 1, 2, 0, 0),
+            total_items=3,
+        )
+
+        document = report_generator.generate_document_report(
+            analyzed_data,
+            sample_crawl_status,
+        )
+
+        whale_pos = document.find("某巨鲸地址转移10000 ETH到交易所")
+        security_pos = document.find("某DeFi协议发现严重漏洞")
+        institution_pos = document.find("机构投资者增持BTC")
+        assert whale_pos < security_pos < institution_pos
+        assert "1. " in document
+        assert document.find("1. ") < document.find("2. ") < document.find("3. ")
+
+    def test_generate_document_report_sorts_rfc2822_times_oldest_first(
+        self,
+        report_generator,
+        sample_crawl_status,
+    ):
+        """下载文件按 RFC 2822 时间从早到晚排序。"""
+        later_item = StructuredAnalysisResult(
+            time="Mon, 01 Jan 2024 06:15:00 +0000",
+            category="大户动向",
+            surprise_score=75,
+            title="较晚消息",
+            body="较晚消息",
+            source="https://example.com/news/3",
+        )
+        earlier_item = StructuredAnalysisResult(
+            time="Mon, 01 Jan 2024 04:00:00 +0000",
+            category="安全事件",
+            surprise_score=95,
+            title="较早消息",
+            body="较早消息",
+            source="https://example.com/news/1",
+        )
+        analyzed_data = AnalyzedData(
+            categorized_items={
+                "大户动向": [later_item],
+                "安全事件": [earlier_item],
+            },
+            time_window_hours=24,
+            start_time=datetime(2024, 1, 1, 0, 0),
+            end_time=datetime(2024, 1, 2, 0, 0),
+            total_items=2,
+        )
+
+        document = report_generator.generate_document_report(
+            analyzed_data,
+            sample_crawl_status,
+        )
+
+        assert document.find("较早消息") < document.find("较晚消息")
     
     
     def test_handle_empty_categories(self, report_generator):

@@ -5,14 +5,14 @@
 """
 
 import logging
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 from datetime import datetime, timedelta
 from dataclasses import dataclass
 
 from ..models import CrawlStatus
 from ..analyzers.structured_output_manager import StructuredAnalysisResult
 from .telegram_formatter import TelegramFormatter, FormattingConfig
-from ..utils.timezone_utils import now_utc8
+from ..utils.timezone_utils import UTC_PLUS_8, now_utc8, parse_news_item_time
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +112,8 @@ class ReportGenerator:
         """
         生成发给用户下载的 Markdown 文件内容。
 
-        文件保留分类、标题、正文、时间和来源名称，不包含 surprise_score 和 URL。
+        文件按时间从早到晚罗列全部消息，保留标题、正文、时间和来源名称，
+        不包含分类标题、surprise_score 和 URL。
 
         Args:
             data: 分析后的数据
@@ -127,12 +128,36 @@ class ReportGenerator:
         header = self.generate_report_header(data.time_window_hours, data.start_time, data.end_time)
         report_sections.append(header)
 
-        category_sections = self.generate_dynamic_category_sections(
-            data.categorized_items, for_document=True
-        )
-        report_sections.extend(category_sections)
+        items = self._collect_document_items(data.categorized_items)
+        if not items:
+            no_content = self.formatter.format_section_header("分析结果", "📊")
+            no_content += "\n暂无符合条件的内容。"
+            report_sections.append(no_content)
+        else:
+            message_items = [
+                self.format_message_item(item, index, for_document=True)
+                for index, item in enumerate(items, 1)
+            ]
+            report_sections.append("".join(message_items).strip())
 
         return self._finalize_report(report_sections, data.model_info)
+
+    def _collect_document_items(
+        self, categorized_items: Dict[str, List[StructuredAnalysisResult]]
+    ) -> List[StructuredAnalysisResult]:
+        """汇总下载文件中的消息，并按时间从早到晚排序。"""
+        items: List[StructuredAnalysisResult] = []
+        for category_items in categorized_items.values():
+            items.extend(category_items)
+        return sorted(items, key=self._document_item_sort_key)
+
+    @staticmethod
+    def _document_item_sort_key(item: StructuredAnalysisResult) -> Tuple[int, datetime]:
+        """无法解析的时间排在可解析时间之后，相同时间保持原有相对顺序。"""
+        parsed = parse_news_item_time(item.time)
+        if parsed is None:
+            return (1, datetime.max.replace(tzinfo=UTC_PLUS_8))
+        return (0, parsed)
 
     def _finalize_report(self, report_sections: List[str], model_info: Optional[str]) -> str:
         """合并报告章节并做展示优化。"""
@@ -244,7 +269,6 @@ class ReportGenerator:
     def generate_dynamic_category_sections(
         self,
         categorized_items: Dict[str, List[StructuredAnalysisResult]],
-        for_document: bool = False,
     ) -> List[str]:
         """
         生成动态分类内容部分
@@ -256,7 +280,6 @@ class ReportGenerator:
 
         Args:
             categorized_items: 按分类组织的分析结果
-            for_document: 是否生成下载文件格式
 
         Returns:
             分类章节列表
@@ -281,9 +304,7 @@ class ReportGenerator:
 
         for category_name, items in sorted_categories:
             if items or not self.omit_empty_categories:
-                section = self.generate_category_section(
-                    category_name, items, for_document=for_document
-                )
+                section = self.generate_category_section(category_name, items)
                 sections.append(section)
 
         return sections
@@ -292,20 +313,17 @@ class ReportGenerator:
         self,
         category_name: str,
         items: List[StructuredAnalysisResult],
-        for_document: bool = False,
     ) -> str:
         """
         生成单个分类章节
 
         根据需求7.6、7.7、7.14实现分类章节格式化：
         - 聊天报告包含 time、surprise_score、title、body、source 超链接
-        - 下载文件只保留分类、标题、正文、时间和来源名称
         - 使用适当的Telegram格式化标记
 
         Args:
             category_name: 分类名称（可能是英文key或中文名称）
             items: 该分类下的分析结果列表
-            for_document: 是否生成下载文件格式
 
         Returns:
             格式化后的分类章节
@@ -328,7 +346,7 @@ class ReportGenerator:
         # 格式化每条消息
         message_items = []
         for i, item in enumerate(items, 1):
-            formatted_item = self.format_message_item(item, i, for_document=for_document)
+            formatted_item = self.format_message_item(item, i)
             message_items.append(formatted_item)
 
         # 合并
