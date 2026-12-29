@@ -19,6 +19,8 @@ from ..utils.llm_logging import (
     log_llm_error,
     log_llm_request,
     log_llm_response,
+    stringify_request_payload,
+    stringify_response_payload,
 )
 
 logger = logging.getLogger(__name__)
@@ -730,6 +732,13 @@ class StructuredOutputManager:
                     enabled=is_llm_debug_logging_enabled(self.config, default=False),
                 )
 
+            raw_output = None
+            response_for_recovery = locals().get("response")
+            if response_for_recovery is not None:
+                raw_output = getattr(response_for_recovery, "output", None) or getattr(
+                    response_for_recovery, "text", None
+                )
+            self._log_failed_llm_exchange("Grok web_search", messages, raw_output or str(e))
             raise
 
     def _force_with_deepseek_web_search(
@@ -789,6 +798,7 @@ class StructuredOutputManager:
         fixed_result = self.handle_malformed_response(content, batch_mode)
         if fixed_result:
             return fixed_result
+        self._log_failed_llm_exchange("DeepSeek web_search", messages, content)
         raise ValueError("DeepSeek 响应无法解析为有效 JSON")
 
     def _force_with_kimi_web_search(
@@ -965,6 +975,7 @@ class StructuredOutputManager:
                 logger.warning("Kimi 未返回可解析内容")
                 if batch_mode:
                     return BatchAnalysisResult(results=[])
+                self._log_failed_llm_exchange("Kimi web_search", messages, content)
                 raise ValueError("Kimi 返回的响应内容为空")
 
             for index, candidate in enumerate(parse_candidates, start=1):
@@ -1009,6 +1020,8 @@ class StructuredOutputManager:
                     except (ValidationError, ValueError):
                         continue
 
+            raw_response = "\n\n".join(parse_candidates) if parse_candidates else content
+            self._log_failed_llm_exchange("Kimi web_search", messages, raw_response)
             if batch_mode:
                 logger.error("Kimi 响应无法恢复，批量模式抛出解析失败异常")
                 raise ValueError("Kimi 响应无法解析为有效 JSON")
@@ -1247,13 +1260,22 @@ class StructuredOutputManager:
             raw_content = locals().get("content", "")
             self._log_parse_error_raw_response(raw_content, "Native JSON mode")
             # 尝试恢复
-            return self._handle_malformed_json(str(raw_content or ""), batch_mode)
+            try:
+                return self._handle_malformed_json(str(raw_content or ""), batch_mode)
+            except ValueError:
+                self._log_failed_llm_exchange("Native JSON mode", messages, raw_content)
+                raise
         except ValidationError as e:
             log_llm_error(
                 logger,
                 "结构化输出验证失败",
                 e,
                 enabled=is_llm_debug_logging_enabled(self.config, default=False),
+            )
+            self._log_failed_llm_exchange(
+                "Native JSON mode",
+                messages,
+                locals().get("content", ""),
             )
             raise
         except Exception as e:
@@ -1557,6 +1579,32 @@ class StructuredOutputManager:
         except Exception as e:
             logger.error(f"无法恢复格式错误的响应: {e}")
             return None
+
+    def _stringify_raw_llm_response(self, raw_response: Any) -> str:
+        if raw_response is None:
+            return "(空)"
+        if isinstance(raw_response, str):
+            return raw_response if raw_response else "(空)"
+        return stringify_response_payload(raw_response)
+
+    def _log_failed_llm_exchange(
+        self,
+        context: str,
+        messages: Any,
+        raw_response: Any,
+    ) -> None:
+        """解析失败时把发给 LLM 的原文和返回原文写入 ERROR，供 console 报错日志检索。"""
+        logger.error(f"[{context}] 发给LLM的原始消息开始")
+        if messages is None:
+            logger.error("(空)")
+        else:
+            logger.error(stringify_request_payload(messages))
+        logger.error(f"[{context}] 发给LLM的原始消息结束")
+
+        response_text = self._stringify_raw_llm_response(raw_response)
+        logger.error(f"[{context}] LLM返回的原始消息开始")
+        logger.error(response_text)
+        logger.error(f"[{context}] LLM返回的原始消息结束")
 
     def _log_parse_error_raw_response(self, raw_response: Any, context: str) -> None:
         # 始终记录简洁的错误摘要

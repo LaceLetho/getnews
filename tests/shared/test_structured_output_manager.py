@@ -578,6 +578,114 @@ class TestDeepSeekWebSearch:
         assert call_kwargs["reasoning_effort"] == "high"
         assert "response_format" not in call_kwargs
 
+    def test_unrecoverable_parse_failure_logs_request_and_raw_response(self, caplog):
+        manager = StructuredOutputManager(config={"llm_config": {"enable_debug_logging": False}})
+        raw_response = json.dumps(
+            {
+                "results": [
+                    {
+                        "time": "Mon, 28 Dec 2026 20:24 +0800",
+                        "category": "Regulation",
+                        "surprise_score": 55,
+                        "title": "越南财政部向 SCEX 颁发首张加密资产交易所牌照",
+                        "body": "越南财政部向 SCEX 颁发牌照。",
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+        message = SimpleNamespace(
+            content=raw_response,
+            reasoning_content=None,
+            tool_calls=None,
+        )
+        llm_client = SimpleNamespace(
+            _provider="deepseek",
+            chat=SimpleNamespace(
+                completions=SimpleNamespace(
+                    create=Mock(
+                        return_value=SimpleNamespace(
+                            choices=[SimpleNamespace(message=message)],
+                            usage=None,
+                        )
+                    )
+                )
+            ),
+        )
+        messages = [
+            {"role": "system", "content": "SYSTEM_PROMPT_MARKER"},
+            {"role": "user", "content": "USER_PROMPT_MARKER"},
+        ]
+
+        with caplog.at_level("ERROR"):
+            with pytest.raises(ValueError, match="无法解析为有效 JSON"):
+                manager.force_structured_response(
+                    llm_client=llm_client,
+                    messages=messages,
+                    model="deepseek-flash",
+                    temperature=0.2,
+                    batch_mode=True,
+                    enable_web_search=True,
+                )
+
+        error_text = "\n".join(
+            record.getMessage() for record in caplog.records if record.levelname == "ERROR"
+        )
+        assert "发给LLM的原始消息" in error_text
+        assert "SYSTEM_PROMPT_MARKER" in error_text
+        assert "USER_PROMPT_MARKER" in error_text
+        assert "LLM返回的原始消息" in error_text
+        assert "越南财政部向 SCEX 颁发首张加密资产交易所牌照" in error_text
+
+    def test_successful_parse_does_not_log_raw_exchange_as_error(self, caplog):
+        manager = StructuredOutputManager(config={"llm_config": {"enable_debug_logging": False}})
+        payload = {
+            "results": [
+                {
+                    "time": "Wed, 25 Mar 2026 17:36:34 +0800",
+                    "category": "BlackSwan",
+                    "surprise_score": 78,
+                    "title": "标题",
+                    "body": "正文",
+                    "source": ["https://example.com"],
+                }
+            ]
+        }
+        message = SimpleNamespace(
+            content=json.dumps(payload, ensure_ascii=False),
+            reasoning_content=None,
+            tool_calls=None,
+        )
+        llm_client = SimpleNamespace(
+            _provider="deepseek",
+            chat=SimpleNamespace(
+                completions=SimpleNamespace(
+                    create=Mock(
+                        return_value=SimpleNamespace(
+                            choices=[SimpleNamespace(message=message)],
+                            usage=None,
+                        )
+                    )
+                )
+            ),
+        )
+
+        with caplog.at_level("ERROR"):
+            manager.force_structured_response(
+                llm_client=llm_client,
+                messages=[{"role": "user", "content": "USER_PROMPT_MARKER"}],
+                model="deepseek-flash",
+                temperature=0.2,
+                batch_mode=True,
+                enable_web_search=True,
+            )
+
+        error_text = "\n".join(
+            record.getMessage() for record in caplog.records if record.levelname == "ERROR"
+        )
+        assert "发给LLM的原始消息" not in error_text
+        assert "LLM返回的原始消息" not in error_text
+
 
 class TestKimiIntegration:
     """测试Kimi模型集成相关功能"""
