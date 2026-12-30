@@ -132,7 +132,7 @@ class ReportGenerator:
 
         文件按时间从早到晚罗列全部消息，保留标题、正文、时间和来源名称，
         不包含分类标题、surprise_score、消息页脚 tick 和 URL。若提供小时涨跌幅，
-        则在对应收盘时刻插入紧凑小时行。
+        则在对应收盘时刻插入紧凑小时行。文末注明时区；有小时行时再注明涨跌幅窗口。
 
         Args:
             data: 分析后的数据
@@ -156,7 +156,8 @@ class ReportGenerator:
         else:
             report_sections.append(self._render_document_body(items, hourly_events))
 
-        return self._finalize_report(report_sections, data.model_info)
+        report = self._finalize_report(report_sections, data.model_info)
+        return report + self._generate_document_notes_section(bool(hourly_events))
 
     def _render_document_body(
         self,
@@ -620,6 +621,23 @@ class ReportGenerator:
             图标，如果未设置则返回默认图标
         """
         return self.category_emojis.get(category, "📄")
+
+    def _generate_document_notes_section(self, include_hourly_note: bool) -> str:
+        """
+        生成下载文件末尾的说明。
+
+        时区说明始终写入。仅当文档包含小时涨跌幅行时，再写涨跌幅窗口说明。
+
+        Args:
+            include_hourly_note: 文档是否包含小时涨跌幅行
+
+        Returns:
+            格式化后的下载文件说明
+        """
+        section = "\n\n---\n\n报告中的时区是北京时间（UTC+8）"
+        if include_hourly_note:
+            section += "\n报告中的标的涨跌幅是 1 小时内的涨跌幅"
+        return section
 
     def _generate_model_info_section(self, model_info: str) -> str:
         """
