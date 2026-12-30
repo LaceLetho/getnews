@@ -18,9 +18,11 @@ The analyze workflow follows an asynchronous pattern:
 
 1. **Create**: POST to `/analyze` with `hours` and `user_id` to enqueue a job
 2. **Poll**: GET `/analyze/{job_id}` to check status until completion
-3. **Fetch**: GET `/analyze/{job_id}/result` to retrieve the final Markdown report
+3. **Fetch**: GET `/analyze/{job_id}/result` to retrieve the download Markdown document
 
 The initial POST returns immediately with job metadata. It does not return the analysis report. You must poll and fetch separately.
+
+HTTP `/analyze` returns the same time-ordered download document that Telegram attaches as a file. Telegram chat reports stay unchanged: they keep the categorized layout and tick footer, and they do not include hourly return lines.
 
 ## Creating an Analysis Job
 
@@ -188,7 +190,7 @@ curl -H "Authorization: Bearer ${API_KEY}" \
 | `success` | boolean | `true` only when job completed successfully |
 | `job_id` | string | The job identifier |
 | `status` | string | Final job state |
-| `report` | string | Markdown-formatted analysis report (empty if not completed) |
+| `report` | string | Download Markdown document with time-ordered news and compact hourly return lines (empty if not completed). Older stored jobs without `document_content` fall back to the chat report. |
 | `items_processed` | integer | Number of news items analyzed |
 | `time_window_hours` | integer | Hours analyzed |
 | `error` | string or null | Error message if job failed |
@@ -200,12 +202,37 @@ curl -H "Authorization: Bearer ${API_KEY}" \
   "success": true,
   "job_id": "analyze_job_2f205899562a4104868384e65f81c8c1",
   "status": "completed",
-  "report": "# Crypto News Analysis Report\n\n## Executive Summary...",
+  "report": "12月30日13:00|BTC+0.42%|ETH-0.18%|HYPE-1.20%\n12月30日13:02|*某条消息标题*\n正文\n12月30日13:02|example",
   "items_processed": 25,
   "time_window_hours": 1,
   "error": null
 }
 ```
+
+## Download Document and Hourly Returns
+
+The HTTP `report` field is the download document. Telegram chat reports stay unchanged.
+
+News items are listed from earliest to latest. After analysis filtering, unique ticks are collected and hourly close-to-close returns are fetched. Compact hourly lines are interleaved with the news at each bar close time, shown in UTC+8:
+
+```text
+12月30日13:00|BTC+0.42%|ETH-0.18%|HYPE-1.20%
+12月30日13:02|*某条消息标题*
+正文
+12月30日13:02|example
+12月30日13:30|0700.HK+0.15%
+12月30日14:00|BTC-0.11%|ETH+0.05%|NVDA-1.05%
+```
+
+Hourly-line rules:
+
+- Ticks that share a close time are written on one line, in the collected tick order
+- A tick with no return at that hour is omitted
+- At the same timestamp, the hourly line is written before the news item
+- Percentages keep two decimal places; positive values include a leading `+`
+- Each news footer still omits the tick list
+
+If hourly market data cannot be fetched, the download document still contains the news items. Telegram continues to send the categorized chat report and attaches this download file.
 
 ## Job States
 
@@ -282,12 +309,14 @@ done
 
 8. **User isolation**: Each `user_id` has isolated deduplication context. The same user calling analyze twice will see deduplication of previously reported items. Different users do not share context.
 
+9. **HTTP report is the download document**: `GET /analyze/{job_id}/result` returns the interleaved download Markdown. Telegram chat reports stay unchanged. Jobs stored before `document_content` existed still return `report_content`.
+
 ## Updating
 
 Keep this reference aligned with:
 
 - `crypto_news_analyzer/api_server.py` for endpoint implementation details
 - `crypto_news_analyzer/domain/models.py` for `JobStatus` enum values
-- `tests/test_api_server.py` for contract test coverage
+- `tests/news/test_api_server.py` for contract test coverage
 
 When the live API behavior diverges from this document, the code and tests take precedence.
