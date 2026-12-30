@@ -36,6 +36,15 @@ MarketFn = Callable[[str], str]
 ContractFn = Callable[[str], Optional[BinanceContract]]
 
 _YAHOO_BAR = timedelta(hours=1)
+_US_SESSION_FALLBACK = BinanceContract(
+    symbol="",
+    base_asset="",
+    quote_asset="USDT",
+    contract_type="TRADIFI_PERPETUAL",
+    status="TRADING",
+    underlying_type="EQUITY",
+    underlying_sub_type=(),
+)
 
 
 def collect_unique_ticks(
@@ -148,16 +157,26 @@ def resolve_tick_market(tick: str, client: Optional[BinancePerpHourlyClient] = N
     """Classify ``tick`` as crypto, us, hk, or kr.
 
     Suffixes identify HK and KR stocks. Bare ticks use the resolved Binance
-    contract when exchangeInfo is available. Unknown bare ticks stay crypto,
-    matching ``classify_tick_market``.
+    contract when exchangeInfo is available. If exchangeInfo is unavailable,
+    unknown bare ticks are treated as US stocks so Yahoo cash-session bars
+    still load. After a successful listing load, unknown bare ticks stay
+    crypto, matching ``classify_tick_market``.
     """
     normalized = (tick or "").strip().upper()
     if normalized.endswith(".HK"):
         return "hk"
     if normalized.endswith(".KS") or normalized.endswith(".KQ"):
         return "kr"
-    contract = resolve_tick_contract(tick, client)
-    return classify_tick_market(tick, contract)
+    resolver = client or get_default_client()
+    contract = resolve_tick_contract(tick, resolver)
+    if contract is not None:
+        return classify_tick_market(tick, contract)
+    # Without exchangeInfo, bare US ticks such as NVDA cannot be told apart
+    # from crypto. Route them through Yahoo so cash-session bars still load
+    # when fapi.binance.com is unavailable, including HTTP 451.
+    if not resolver.exchange_info_available():
+        return "us"
+    return classify_tick_market(tick, None)
 
 
 def resolve_tick_contract(
@@ -187,6 +206,7 @@ def stitch_stock_hourly_returns(
     binance_returns: Sequence[BinanceHourlyReturn],
     binance_fill_returns: Sequence[BinanceHourlyReturn],
     contract: Optional[BinanceContract] = None,
+    market: Optional[str] = None,
 ) -> List[HourlyTickReturn]:
     """Stitch already-computed Yahoo and Binance returns for one stock tick.
 
@@ -195,17 +215,18 @@ def stitch_stock_hourly_returns(
     with no overlapping Yahoo bar are filled from the Binance series. Returns
     are copied from each venue; closes are never mixed.
     """
+    session_contract = _session_contract(tick, contract, market)
     yahoo_cash = [
         item
         for item in yahoo_returns
-        if not is_binance_session_fill_hour(tick, item.close_time, contract)
+        if not is_binance_session_fill_hour(tick, item.close_time, session_contract)
     ]
     fill_returns = list(binance_fill_returns)
     if not fill_returns:
         fill_returns = [
             item
             for item in binance_returns
-            if is_binance_session_fill_hour(tick, item.close_time, contract)
+            if is_binance_session_fill_hour(tick, item.close_time, session_contract)
         ]
 
     points: List[HourlyTickReturn] = []
@@ -231,7 +252,7 @@ def stitch_stock_hourly_returns(
         close_time = _as_utc(binance_item.close_time)
         if close_time in seen_closes:
             continue
-        if is_binance_session_fill_hour(tick, close_time, contract):
+        if is_binance_session_fill_hour(tick, close_time, session_contract):
             continue
         if _yahoo_covers_hour(close_time, yahoo_closes):
             continue
@@ -271,10 +292,11 @@ def _fetch_tick_points(
     if fill_fn is not None:
         fill_returns = list(fill_fn(tick, start, end) or [])
     else:
+        session_contract = _session_contract(tick, contract, market)
         fill_returns = [
             item
             for item in binance_returns
-            if is_binance_session_fill_hour(tick, item.close_time, contract)
+            if is_binance_session_fill_hour(tick, item.close_time, session_contract)
         ]
     return stitch_stock_hourly_returns(
         tick,
@@ -282,7 +304,22 @@ def _fetch_tick_points(
         binance_returns,
         fill_returns,
         contract=contract,
+        market=market,
     )
+
+
+def _session_contract(
+    tick: str,
+    contract: Optional[BinanceContract],
+    market: Optional[str],
+) -> Optional[BinanceContract]:
+    """Use US cash-session rules for bare stock ticks when exchangeInfo is down."""
+    if contract is not None:
+        return contract
+    resolved = market or classify_tick_market(tick, None)
+    if resolved == "us":
+        return _US_SESSION_FALLBACK
+    return None
 
 
 def _iter_tick_values(raw: Any) -> Iterable[str]:
