@@ -37,6 +37,7 @@ from .storage.cache_manager import RECIPIENT_CACHE_LOOKBACK_HOURS
 from .storage.data_manager import DataManager
 from .crawlers.data_source_factory import get_data_source_factory
 from .analyzers.llm_analyzer import LLMAnalyzer, sort_content_items_oldest_first
+from .market_data.hourly_returns import collect_unique_ticks, fetch_hourly_return_series
 from .reporters.report_generator import ReportGenerator, create_analyzed_data
 from .reporters.telegram_sender import TelegramSenderSync, create_telegram_config
 from .models import (
@@ -270,7 +271,10 @@ class MainController:
             since=since,
         )
         self.logger.info(
-            f"手动分析历史标题查询完成，recipient_key={recipient_key}，since={since.isoformat()}，titles={len(historical_titles)}"
+            "手动分析历史标题查询完成，recipient_key=%s，since=%s，titles=%s",
+            recipient_key,
+            since.isoformat(),
+            len(historical_titles),
         )
         return historical_titles
 
@@ -1220,7 +1224,9 @@ class MainController:
                 f"从数据库获取到时间窗口内的 {len(all_content_items)} 个内容项进行分析"
             )
             self.logger.info(
-                f"其中本次新爬取 {len(newly_crawled_items)} 个，历史数据 {len(all_content_items) - len(newly_crawled_items)} 个"
+                "其中本次新爬取 %s 个，历史数据 %s 个",
+                len(newly_crawled_items),
+                len(all_content_items) - len(newly_crawled_items),
             )
 
             if not all_content_items:
@@ -1294,6 +1300,25 @@ class MainController:
                 time_window_hours=time_window_hours,
                 model_info=model_info,
             )
+
+            # 过滤后的 tick 取小时涨跌幅，供下载文件交织写入。失败时继续生成纯新闻文件。
+            try:
+                ticks = collect_unique_ticks(analysis_results, categorized_items)
+                if ticks:
+                    analyzed_data.hourly_returns = fetch_hourly_return_series(
+                        ticks,
+                        analyzed_data.start_time,
+                        analyzed_data.end_time,
+                    )
+            except Exception as exc:
+                self.logger.error(
+                    "小时行情获取失败: tick=%s venue=%s symbols=%s reason=%s",
+                    "-",
+                    "pipeline",
+                    "-",
+                    str(exc) or exc.__class__.__name__,
+                )
+                analyzed_data.hourly_returns = None
 
             # 生成聊天报告和下载文件
             report_content = self.report_generator.generate_telegram_report(
@@ -1527,7 +1552,9 @@ class MainController:
                     wait_seconds = 0
                 else:
                     self.logger.info(
-                        f"下次执行时间: {next_execution.strftime('%Y-%m-%d %H:%M:%S')}，等待 {wait_seconds:.0f} 秒"
+                        "下次执行时间: %s，等待 %.0f 秒",
+                        next_execution.strftime("%Y-%m-%d %H:%M:%S"),
+                        wait_seconds,
                     )
 
                 # 等待到下次执行时间或停止信号
@@ -1557,7 +1584,10 @@ class MainController:
                 else:
                     consecutive_failures += 1
                     self.logger.error(
-                        f"定时执行失败 (连续失败: {consecutive_failures}/{max_consecutive_failures}): {'; '.join(result.errors)}"
+                        "定时执行失败 (连续失败: %s/%s): %s",
+                        consecutive_failures,
+                        max_consecutive_failures,
+                        "; ".join(result.errors),
                     )
 
                     # 如果连续失败次数过多，增加等待时间
