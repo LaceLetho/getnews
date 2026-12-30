@@ -186,6 +186,7 @@ class TestHourlyReturnRouting:
         )
 
         yahoo.assert_called_once()
+        binance.assert_called_once()
         fill.assert_called_once()
         pcts = _pct_by_close(series, "NVDA")
         assert pcts[cash_close] == pytest.approx(1.0)
@@ -267,6 +268,35 @@ class TestHourlyReturnRouting:
 
         pcts = _pct_by_close(series, "NVDA")
         assert pcts[cash_close] == pytest.approx(5.0)
+
+    def test_stock_session_fill_reuses_one_binance_series(self) -> None:
+        cash_close = datetime(2026, 12, 30, 15, 30, tzinfo=UTC)  # 10:30 ET
+        overnight_close = datetime(2026, 12, 31, 2, 0, tzinfo=UTC)  # 21:00 ET
+        start = datetime(2026, 12, 30, 14, 0, tzinfo=UTC)
+        end = datetime(2026, 12, 31, 3, 0, tzinfo=UTC)
+        yahoo = Mock(return_value=[_yahoo_return("NVDA", cash_close, 101.0, 100.0)])
+        binance = Mock(
+            return_value=[
+                _binance_return("NVDA", "NVDAUSDT", cash_close.replace(minute=0), 201.0, 200.0),
+                _binance_return("NVDA", "NVDAUSDT", overnight_close, 202.0, 200.0),
+            ]
+        )
+
+        series = fetch_hourly_return_series(
+            ["NVDA"],
+            start,
+            end,
+            yahoo_returns_fn=yahoo,
+            binance_returns_fn=binance,
+            market_fn=lambda tick: MARKETS[tick],
+            contract_fn=lambda tick: CONTRACTS.get(tick),
+        )
+
+        binance.assert_called_once_with("NVDA", start, end)
+        pcts = _pct_by_close(series, "NVDA")
+        assert pcts[cash_close] == pytest.approx(1.0)
+        assert pcts[overnight_close] == pytest.approx(1.0)
+        assert cash_close.replace(minute=0) not in pcts
 
     def test_single_tick_failure_does_not_block_other_ticks(
         self, caplog: pytest.LogCaptureFixture

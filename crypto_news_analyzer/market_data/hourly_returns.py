@@ -23,7 +23,6 @@ from .binance_perp_hourly import (
     BinancePerpHourlyClient,
     classify_tick_market,
     fetch_binance_hourly_returns,
-    fetch_binance_session_fill_returns,
     get_default_client,
     is_binance_session_fill_hour,
 )
@@ -97,9 +96,10 @@ def fetch_hourly_return_series(
         end: Inclusive window end.
         yahoo_returns_fn: Yahoo entry point. Defaults to ``get_yahoo_hourly_returns``.
         binance_returns_fn: Full Binance series entry. Defaults to
-            ``fetch_binance_hourly_returns``.
-        binance_fill_fn: Session-fill entry. Defaults to
-            ``fetch_binance_session_fill_returns``.
+            ``fetch_binance_hourly_returns``. Session-fill hours are derived
+            from this series so each stock tick fetches Binance once.
+        binance_fill_fn: Optional session-fill override for tests. When omitted,
+            fill hours are filtered from ``binance_returns_fn``.
         market_fn: Optional market classifier for tests.
         contract_fn: Optional contract resolver for session-fill checks.
         binance_client: Optional Binance client used by the default resolvers.
@@ -114,11 +114,7 @@ def fetch_hourly_return_series(
             tick, window_start, window_end, client=binance_client
         )
     )
-    fill_fn = binance_fill_fn or (
-        lambda tick, window_start, window_end: fetch_binance_session_fill_returns(
-            tick, window_start, window_end, client=binance_client
-        )
-    )
+    fill_fn = binance_fill_fn
     resolve_market = market_fn or (lambda tick: resolve_tick_market(tick, binance_client))
     resolve_contract = contract_fn or (lambda tick: resolve_tick_contract(tick, binance_client))
 
@@ -255,7 +251,7 @@ def _fetch_tick_points(
     *,
     yahoo_fn: YahooReturnsFn,
     binance_fn: BinanceReturnsFn,
-    fill_fn: BinanceReturnsFn,
+    fill_fn: Optional[BinanceReturnsFn],
     market: str,
     contract: Optional[BinanceContract],
 ) -> List[HourlyTickReturn]:
@@ -272,7 +268,14 @@ def _fetch_tick_points(
 
     yahoo_returns = list(yahoo_fn(tick, start, end) or [])
     binance_returns = list(binance_fn(tick, start, end) or [])
-    fill_returns = list(fill_fn(tick, start, end) or [])
+    if fill_fn is not None:
+        fill_returns = list(fill_fn(tick, start, end) or [])
+    else:
+        fill_returns = [
+            item
+            for item in binance_returns
+            if is_binance_session_fill_hour(tick, item.close_time, contract)
+        ]
     return stitch_stock_hourly_returns(
         tick,
         yahoo_returns,
