@@ -322,6 +322,23 @@ class TestClientFetch:
         assert kline_call["params"]["symbol"] == "BTCUSDT"
         assert returns[0].pct_change == pytest.approx(1.0)
 
+    def test_exchange_info_failure_is_not_cached(self, caplog):
+        session = FakeSession()
+        session.queue(FakeResponse(status_code=451, payload={"msg": "restricted"}))
+        client = _client(session, max_retries=1)
+        with caplog.at_level("ERROR"):
+            first = client.load_exchange_info()
+        assert first == {}
+        assert client.exchange_info_available() is False
+        assert "exchangeInfo" in caplog.text
+        assert "restricted" in caplog.text
+
+        _queue_exchange_info(session)
+        second = client.load_exchange_info()
+        assert "NVDAUSDT" in second
+        assert client.exchange_info_available() is True
+        assert len(session.calls) == 2
+
     def test_retries_then_succeeds(self):
         session = FakeSession()
         session.queue(requests.ConnectionError("connection reset"))
