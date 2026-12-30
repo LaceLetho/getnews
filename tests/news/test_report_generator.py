@@ -538,6 +538,27 @@ class TestReportGenerator:
         assert "12月30日14:00|BTC+0.42%|HYPE-1.20%" in document
         assert "ETH" not in document
 
+    def test_generate_document_report_treats_naive_close_time_as_utc(
+        self,
+        report_generator,
+        sample_crawl_status,
+    ):
+        """无时区收盘时刻按 UTC 解释，再转换成东八区显示。"""
+        item = self._document_item("2026-12-30 13:02", "整点后消息", tick=["BTC"])
+        hourly_returns = HourlyReturnSeries(
+            tick_order=["BTC"],
+            points=[
+                HourlyTickReturn(datetime(2026, 12, 30, 5, 0), "BTC", 0.42),
+            ],
+        )
+        data = self._analyzed_document_data([item], hourly_returns)
+
+        document = report_generator.generate_document_report(data, sample_crawl_status)
+
+        assert "12月30日13:00|BTC+0.42%" in document
+        assert "12月30日05:00|BTC+0.42%" not in document
+        assert document.find("12月30日13:00|BTC+0.42%") < document.find("整点后消息")
+
     def test_generate_telegram_report_ignores_hourly_returns(
         self,
         report_generator,

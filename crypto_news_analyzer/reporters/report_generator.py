@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from ..models import CrawlStatus
 from ..analyzers.structured_output_manager import StructuredAnalysisResult
 from .telegram_formatter import TelegramFormatter, FormattingConfig
-from ..utils.timezone_utils import UTC_PLUS_8, now_utc8, parse_news_item_time
+from ..utils.timezone_utils import UTC_PLUS_8, convert_to_utc8, now_utc8, parse_news_item_time
 
 logger = logging.getLogger(__name__)
 
@@ -241,12 +241,8 @@ class ReportGenerator:
 
     @staticmethod
     def _normalize_hourly_close_time(close_time: datetime) -> datetime:
-        """把收盘时刻归一到东八区整分，便于与消息时间对齐。"""
-        if close_time.tzinfo is None:
-            close_time = close_time.replace(tzinfo=UTC_PLUS_8)
-        else:
-            close_time = close_time.astimezone(UTC_PLUS_8)
-        return close_time.replace(second=0, microsecond=0)
+        """把收盘时刻归一到东八区整分。无时区值按仓库约定视为 UTC。"""
+        return convert_to_utc8(close_time).replace(second=0, microsecond=0)
 
     @staticmethod
     def _format_hourly_return_pct(return_pct: float) -> str:
