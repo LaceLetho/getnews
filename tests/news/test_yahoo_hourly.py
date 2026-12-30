@@ -133,6 +133,30 @@ class TestParseYahooChartBars:
         assert hk_bars[0].symbol == "0700.HK"
         assert kr_bars[0].symbol == "005930.KS"
 
+    def test_hk_lunch_does_not_extend_morning_bar_close(self) -> None:
+        payload = _chart_payload(
+            [
+                _ts(2026, 12, 29, 3, 30),  # 11:30 HKT
+                _ts(2026, 12, 29, 4, 30),  # 12:30 HKT lunch
+                _ts(2026, 12, 29, 5, 0),  # 13:00 HKT
+                _ts(2026, 12, 29, 5, 30),  # 13:30 HKT
+            ],
+            [351.2, 351.0, 350.8, 350.4],
+            trading_periods=[
+                [{"start": _ts(2026, 12, 29, 1, 30), "end": _ts(2026, 12, 29, 8, 10)}]
+            ],
+        )
+
+        bars = parse_yahoo_chart_bars(payload, tick="0700.HK", symbol="0700.HK")
+
+        assert [bar.bar_start for bar in bars] == [
+            datetime(2026, 12, 29, 3, 30, tzinfo=UTC),
+            datetime(2026, 12, 29, 5, 0, tzinfo=UTC),
+            datetime(2026, 12, 29, 5, 30, tzinfo=UTC),
+        ]
+        assert bars[0].close_time == datetime(2026, 12, 29, 4, 0, tzinfo=UTC)
+        assert bars[1].close_time == datetime(2026, 12, 29, 5, 30, tzinfo=UTC)
+
     def test_skips_null_closes(self) -> None:
         payload = _chart_payload(
             [_ts(2026, 12, 29, 1, 30), _ts(2026, 12, 29, 2, 30), _ts(2026, 12, 29, 3, 30)],

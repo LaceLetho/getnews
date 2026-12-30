@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 import requests  # type: ignore[import-untyped]
 
@@ -25,6 +26,9 @@ DEFAULT_MAX_RETRIES = 3
 DEFAULT_LOOKBACK = timedelta(days=7)
 DEFAULT_RETRY_BACKOFF_SECONDS = 0.5
 MAX_SAME_SESSION_GAP_SECONDS = 90 * 60
+HK_TIMEZONE = ZoneInfo("Asia/Hong_Kong")
+HK_LUNCH_START_HOUR = 12
+HK_AFTERNOON_START_HOUR = 13
 REQUEST_HEADERS = {
     "User-Agent": "crypto-news-analyzer/1.0",
     "Accept": "application/json",
@@ -398,8 +402,10 @@ def parse_yahoo_chart_bars(
     """Parse a Yahoo v8 chart payload into completed 1h bars.
 
     Live snapshot timestamps with non-zero seconds are dropped. Null closes are
-    skipped. ``close_time`` is the next same-session bar start, otherwise the
-    session end when it falls within 90 minutes, otherwise ``bar_start + 1h``.
+    skipped. HK lunch bars are omitted. ``close_time`` uses the next bar only
+    when that bar is still inside the same trading session; otherwise it uses
+    the session end when it falls within 90 minutes, otherwise ``bar_start + 1h``.
+    HK morning bars close no later than 12:00 HKT.
 
     Args:
         payload: Yahoo chart JSON object.
@@ -435,6 +441,8 @@ def parse_yahoo_chart_bars(
             continue
         if timestamp % 60 != 0:
             continue
+        if _is_hk_lunch_bar(symbol, timestamp):
+            continue
         raw_points.append((timestamp, close_price))
 
     raw_points.sort(key=lambda item: item[0])
@@ -445,7 +453,7 @@ def parse_yahoo_chart_bars(
         next_start: Optional[datetime] = None
         if index + 1 < len(raw_points):
             next_start = datetime.fromtimestamp(raw_points[index + 1][0], tz=timezone.utc)
-        close_time = _resolve_close_time(bar_start, next_start, session_periods)
+        close_time = _resolve_close_time(bar_start, next_start, session_periods, symbol)
         if end_utc is not None and close_time > end_utc:
             continue
         bars.append(
@@ -593,20 +601,32 @@ def _resolve_close_time(
     bar_start: datetime,
     next_start: Optional[datetime],
     session_periods: Iterable[Tuple[int, int]],
+    symbol: str,
 ) -> datetime:
     start_ts = int(bar_start.timestamp())
-    if next_start is not None:
-        gap = int(next_start.timestamp()) - start_ts
-        if 0 < gap <= MAX_SAME_SESSION_GAP_SECONDS:
-            return next_start
-
     session_end = _session_end_for_bar(start_ts, session_periods)
-    if (
+    close_time: datetime
+    if next_start is not None:
+        next_ts = int(next_start.timestamp())
+        gap = next_ts - start_ts
+        next_in_session = session_end is None or next_ts < session_end
+        if 0 < gap <= MAX_SAME_SESSION_GAP_SECONDS and next_in_session:
+            close_time = next_start
+        elif (
+            session_end is not None
+            and start_ts < session_end <= start_ts + MAX_SAME_SESSION_GAP_SECONDS
+        ):
+            close_time = datetime.fromtimestamp(session_end, tz=timezone.utc)
+        else:
+            close_time = bar_start + timedelta(hours=1)
+    elif (
         session_end is not None
         and start_ts < session_end <= start_ts + MAX_SAME_SESSION_GAP_SECONDS
     ):
-        return datetime.fromtimestamp(session_end, tz=timezone.utc)
-    return bar_start + timedelta(hours=1)
+        close_time = datetime.fromtimestamp(session_end, tz=timezone.utc)
+    else:
+        close_time = bar_start + timedelta(hours=1)
+    return _cap_hk_morning_close(symbol, bar_start, close_time)
 
 
 def _session_end_for_bar(
@@ -617,3 +637,32 @@ def _session_end_for_bar(
     if not matching_ends:
         return None
     return min(matching_ends)
+
+
+def _is_hk_symbol(symbol: str) -> bool:
+    return symbol.upper().endswith(".HK")
+
+
+def _is_hk_lunch_bar(symbol: str, timestamp: int) -> bool:
+    if not _is_hk_symbol(symbol):
+        return False
+    local = datetime.fromtimestamp(timestamp, tz=HK_TIMEZONE)
+    return HK_LUNCH_START_HOUR <= local.hour < HK_AFTERNOON_START_HOUR
+
+
+def _cap_hk_morning_close(symbol: str, bar_start: datetime, close_time: datetime) -> datetime:
+    if not _is_hk_symbol(symbol):
+        return close_time
+    local_start = bar_start.astimezone(HK_TIMEZONE)
+    if local_start.hour >= HK_LUNCH_START_HOUR:
+        return close_time
+    noon = local_start.replace(
+        hour=HK_LUNCH_START_HOUR,
+        minute=0,
+        second=0,
+        microsecond=0,
+    )
+    noon_utc = noon.astimezone(timezone.utc)
+    if bar_start < noon_utc < close_time:
+        return noon_utc
+    return close_time
