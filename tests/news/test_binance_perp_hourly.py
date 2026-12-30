@@ -244,6 +244,32 @@ class TestKlineParsingAndReturns:
         assert "venue=binance" in caplog.text
         assert "missing previous close" in caplog.text
 
+    def test_skips_return_when_previous_bar_is_not_one_hour_earlier(self, caplog):
+        bars = parse_klines(
+            [
+                _kline(datetime(2026, 12, 30, 3, 0, tzinfo=UTC), 100.0),
+                _kline(datetime(2026, 12, 30, 5, 0, tzinfo=UTC), 120.0),
+                _kline(datetime(2026, 12, 30, 6, 0, tzinfo=UTC), 126.0),
+            ],
+            "BTCUSDT",
+        )
+        with caplog.at_level("ERROR"):
+            returns = compute_close_to_close_returns(
+                bars,
+                "BTC",
+                datetime(2026, 12, 30, 5, 0, tzinfo=UTC),
+                datetime(2026, 12, 30, 7, 0, tzinfo=UTC),
+            )
+        assert len(returns) == 1
+        assert returns[0].close_time == datetime(2026, 12, 30, 7, 0, tzinfo=UTC)
+        assert returns[0].previous_close == 120.0
+        assert returns[0].pct_change == pytest.approx(5.0)
+        assert "tick=BTC" in caplog.text
+        assert "venue=binance" in caplog.text
+        assert "missing hourly bar" in caplog.text
+        spanned = (120.0 / 100.0 - 1.0) * 100.0
+        assert returns[0].pct_change != pytest.approx(spanned)
+
 
 class TestSessionFill:
     def test_us_overnight_and_weekend_are_fill_hours(self):

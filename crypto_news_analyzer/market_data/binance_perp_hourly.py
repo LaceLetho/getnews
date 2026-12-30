@@ -414,8 +414,9 @@ def compute_close_to_close_returns(
     """Compute close-to-close returns using only neighboring Binance bars.
 
     The first in-window hour uses the previous Binance close, including a
-    lookback bar that may fall outside ``window_start``. Hours without a
-    previous Binance close are skipped.
+    lookback bar that may fall outside ``window_start``. A return is computed
+    only when that previous bar closed exactly one hour earlier. Hours without
+    a consecutive previous Binance close are skipped.
 
     Args:
         bars: Binance hourly bars for one contract.
@@ -437,6 +438,9 @@ def compute_close_to_close_returns(
             _log_fetch_failure(tick, [bar.symbol], "missing previous close")
             continue
         previous = ordered[index - 1]
+        if bar.close_time - previous.close_time != timedelta(hours=1):
+            _log_fetch_failure(tick, [bar.symbol], "missing hourly bar")
+            continue
         if previous.close == 0:
             _log_fetch_failure(tick, [bar.symbol], "previous close is zero")
             continue
