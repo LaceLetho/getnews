@@ -311,6 +311,7 @@ class _FakeController:
             return {
                 "success": False,
                 "report_content": "",
+                "document_content": "",
                 "items_processed": 0,
                 "errors": [f"forced failure for {chat_id}"],
                 "final_report_messages": [],
@@ -321,6 +322,7 @@ class _FakeController:
         return {
             "success": True,
             "report_content": f"# Report {chat_id} run {call_count}",
+            "document_content": f"document-{chat_id}-run-{call_count}",
             "items_processed": 1,
             "errors": [],
             "final_report_messages": [
@@ -582,7 +584,8 @@ def test_analyze_result_returns_completed_payload(
             completed_at=datetime.fromisoformat("2026-03-26T00:01:00+00:00"),
             result={
                 "success": True,
-                "report_content": "# Report",
+                "report_content": "# Chat Report",
+                "document_content": "12月30日13:02|example",
                 "items_processed": 3,
                 "errors": [],
                 "final_report_messages": [],
@@ -600,6 +603,48 @@ def test_analyze_result_returns_completed_payload(
     assert response.json() == {
         "success": True,
         "job_id": "job-123",
+        "status": "completed",
+        "report": "12月30日13:02|example",
+        "items_processed": 3,
+        "time_window_hours": 2,
+        "error": None,
+    }
+
+
+def test_analyze_result_falls_back_to_report_content_for_old_jobs(
+    monkeypatch: pytest.MonkeyPatch,
+    db_analysis_repository,
+):
+    repo = cast(SQLiteAnalysisRepository, db_analysis_repository["repo"])
+    repo.save(
+        AnalysisRequest(
+            id="job-old",
+            recipient_key="api:user-123",
+            time_window_hours=2,
+            created_at=datetime.fromisoformat("2026-03-26T00:00:00+00:00"),
+            status="completed",
+            started_at=datetime.fromisoformat("2026-03-26T00:00:03+00:00"),
+            completed_at=datetime.fromisoformat("2026-03-26T00:01:00+00:00"),
+            result={
+                "success": True,
+                "report_content": "# Report",
+                "items_processed": 3,
+                "errors": [],
+                "final_report_messages": [],
+                "success_persisted": True,
+            },
+            source="api",
+        )
+    )
+    app = _build_test_app(monkeypatch, _FakeController(analysis_repository=repo))
+
+    with TestClient(app) as client:
+        response = client.get("/analyze/job-old/result", headers=_authorized_headers())
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "success": True,
+        "job_id": "job-old",
         "status": "completed",
         "report": "# Report",
         "items_processed": 3,
@@ -737,6 +782,7 @@ def test_analyze_job_persists_across_repository_reinitialization(
         result_response = client.get(f"/analyze/{job_id}/result", headers=_authorized_headers())
         assert result_response.status_code == 200
         assert result_response.json()["success"] is True
+        assert result_response.json()["report"] == "document-persist-user-run-1"
 
         restart_manager.close()
 

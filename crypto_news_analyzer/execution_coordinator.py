@@ -2324,7 +2324,7 @@ class MainController:
             user_id: API调用方标识，用于手动分析历史隔离
 
         Returns:
-            Markdown格式的报告内容
+            下载文件内容；旧结果缺少 document_content 时回退为聊天报告
         """
         api_user_id = str(user_id).strip() if user_id is not None else ""
         if not api_user_id:
@@ -2345,7 +2345,10 @@ class MainController:
                 items_count=analyze_result.get("items_processed", 0),
                 final_report_messages=analyze_result.get("final_report_messages", []),
             )
-            return analyze_result.get("report_content", "")
+            document_content = analyze_result.get("document_content")
+            if document_content:
+                return str(document_content)
+            return str(analyze_result.get("report_content", ""))
         else:
             errors = analyze_result.get("errors", ["未知错误"])
             return f"# 分析失败\n\n错误信息: {'; '.join(errors)}"

@@ -870,13 +870,14 @@ class TestMainController:
             return_value={
                 "success": True,
                 "report_content": "# Test report",
+                "document_content": "12月30日13:02|example",
                 "errors": [],
             }
         )
 
         report_content = controller.get_markdown_report_for_api(3, user_id="123")
 
-        assert report_content == "# Test report"
+        assert report_content == "12月30日13:02|example"
 
         rows = self._fetch_analysis_rows(controller)
         assert rows == [
@@ -888,6 +889,31 @@ class TestMainController:
                 "error_message": None,
             }
         ]
+
+    def test_markdown_report_for_api_falls_back_to_chat_report(self, manual_history_controller):
+        controller = manual_history_controller
+        content_item = self._build_content_item()
+
+        controller.content_repository.get_content_items_since = Mock(return_value=[content_item])
+        controller._execute_analysis_stage = Mock(
+            return_value={
+                "success": True,
+                "categorized_items": {"大户动向": [Mock()]},
+                "analysis_results": {content_item.id: Mock()},
+                "errors": [],
+            }
+        )
+        controller._execute_reporting_stage = Mock(
+            return_value={
+                "success": True,
+                "report_content": "# Test report",
+                "errors": [],
+            }
+        )
+
+        report_content = controller.get_markdown_report_for_api(3, user_id="123")
+
+        assert report_content == "# Test report"
 
     def test_manual_outdated_history_uses_titles_from_the_last_48_hours(
         self, manual_history_controller
