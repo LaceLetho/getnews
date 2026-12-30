@@ -22,7 +22,7 @@ The analyze workflow follows an asynchronous pattern:
 
 The initial POST returns immediately with job metadata. It does not return the analysis report. You must poll and fetch separately.
 
-HTTP `/analyze` returns the same time-ordered download document that Telegram attaches as a file. Telegram chat reports stay unchanged: they keep the categorized layout and tick footer, and they do not include hourly return lines.
+HTTP `/analyze` returns the same time-ordered download document that Telegram attaches as a file. Telegram chat reports stay unchanged: they keep the categorized layout and tick footer, and they do not include hourly return lines or the download-document footer notes.
 
 ## Creating an Analysis Job
 
@@ -202,7 +202,7 @@ curl -H "Authorization: Bearer ${API_KEY}" \
   "success": true,
   "job_id": "analyze_job_2f205899562a4104868384e65f81c8c1",
   "status": "completed",
-  "report": "12月30日13:00|BTC+0.42%|ETH-0.18%|HYPE-1.20%\n12月30日13:02|*某条消息标题*\n正文\n12月30日13:02|example",
+  "report": "12月30日13:00|BTC+0.42%|ETH-0.18%|HYPE-1.20%\n12月30日13:02|*某条消息标题*\n正文\n12月30日13:02|example\n\n---\n\n报告中的时区是北京时间（UTC+8）\n报告中的标的涨跌幅是 1 小时内的涨跌幅",
   "items_processed": 25,
   "time_window_hours": 1,
   "error": null
@@ -231,6 +231,17 @@ Hourly-line rules:
 - At the same timestamp, the hourly line is written before the news item
 - Percentages keep two decimal places; positive values include a leading `+`
 - Each news footer still omits the tick list
+
+The download document ends with footer notes in the same `---` style as the model section:
+
+```text
+---
+
+报告中的时区是北京时间（UTC+8）
+报告中的标的涨跌幅是 1 小时内的涨跌幅
+```
+
+The timezone line is always present. The hourly-return line is omitted when the document has no hourly return lines. Telegram chat reports do not include these notes.
 
 If hourly market data cannot be fetched, the download document still contains the news items. Telegram continues to send the categorized chat report and attaches this download file.
 

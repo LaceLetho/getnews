@@ -435,7 +435,7 @@ class TestReportGenerator:
         sample_analyzed_data,
         sample_crawl_status,
     ):
-        """没有小时涨跌幅时，下载文件保持原来的纯消息输出。"""
+        """没有小时涨跌幅时，下载文件保持原来的纯消息输出，并只追加时区说明。"""
         news_only = report_generator.generate_document_report(
             sample_analyzed_data,
             sample_crawl_status,
@@ -449,6 +449,8 @@ class TestReportGenerator:
         assert empty_hourly == news_only
         assert "|" in news_only
         assert "+0." not in news_only
+        assert news_only.endswith("报告中的时区是北京时间（UTC+8）")
+        assert "报告中的标的涨跌幅是 1 小时内的涨跌幅" not in news_only
 
     def test_generate_document_report_interleaves_hourly_returns(
         self,
@@ -562,6 +564,49 @@ class TestReportGenerator:
         assert "12月30日05:00|BTC+0.42%" not in document
         assert document.find("12月30日13:00|BTC+0.42%") < document.find("整点后消息")
 
+    def test_generate_document_report_appends_timezone_and_hourly_notes(
+        self,
+        report_generator,
+        sample_crawl_status,
+    ):
+        """有小时行时，下载文件末尾同时注明时区和 1 小时涨跌幅。"""
+        item = self._document_item("2026-12-30 13:02", "某条消息标题", tick=["BTC"])
+        hourly_returns = HourlyReturnSeries(
+            tick_order=["BTC"],
+            points=[
+                HourlyTickReturn(datetime(2026, 12, 30, 13, 0, tzinfo=UTC_PLUS_8), "BTC", 0.42),
+            ],
+        )
+        data = self._analyzed_document_data([item], hourly_returns)
+        data.model_info = "kimi"
+
+        document = report_generator.generate_document_report(data, sample_crawl_status)
+        chat_report = report_generator.generate_telegram_report(data, sample_crawl_status)
+
+        notes = """---
+
+报告中的时区是北京时间（UTC+8）
+报告中的标的涨跌幅是 1 小时内的涨跌幅"""
+        assert document.endswith(notes)
+        assert document.find("模型说明") < document.find("报告中的时区是北京时间（UTC+8）")
+        assert "报告中的时区是北京时间（UTC+8）" not in chat_report
+        assert "报告中的标的涨跌幅是 1 小时内的涨跌幅" not in chat_report
+
+    def test_generate_document_report_omits_hourly_note_without_hourly_lines(
+        self,
+        report_generator,
+        sample_analyzed_data,
+        sample_crawl_status,
+    ):
+        """没有小时行时，下载文件只保留时区说明。"""
+        document = report_generator.generate_document_report(
+            sample_analyzed_data,
+            sample_crawl_status,
+        )
+
+        assert document.endswith("---\n\n报告中的时区是北京时间（UTC+8）")
+        assert "报告中的标的涨跌幅是 1 小时内的涨跌幅" not in document
+
     def test_generate_telegram_report_ignores_hourly_returns(
         self,
         report_generator,
@@ -586,6 +631,8 @@ class TestReportGenerator:
         assert chat_with == chat_without
         assert "BTC+0.42%" not in chat_with
         assert "BTC" in chat_with
+        assert "报告中的时区是北京时间（UTC+8）" not in chat_with
+        assert "报告中的标的涨跌幅是 1 小时内的涨跌幅" not in chat_with
 
     def test_handle_empty_categories(self, report_generator):
         """测试处理空分类"""
