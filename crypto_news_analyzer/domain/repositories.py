@@ -411,9 +411,10 @@ class CacheRepository(ABC):
         self,
         recipient_key: str,
         since: datetime,
+        until: Optional[datetime] = None,
     ) -> List[str]:
         """
-        Get titles sent at or after `since` and no later than now.
+        Get titles sent at or after `since` and no later than `until` (default: now).
 
         Used to build historical_titles for deduplication.
         """

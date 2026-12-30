@@ -318,7 +318,7 @@ done
 
 7. **Hours capping**: If you request more hours than the server allows (`max_analysis_window_hours`, default 24), the request succeeds but `time_window_hours` in the response reflects the capped value, not your original request. A `warning` field in the response describes the truncation when it occurs.
 
-8. **User isolation**: Each `user_id` has isolated deduplication context. The same user calling analyze twice will see deduplication of previously reported items. Different users do not share context.
+8. **User isolation**: Each `user_id` has isolated deduplication context. Deduplication uses titles from that user's earlier reports whose results were first fetched between 48 hours ago and the start of the current analysis window. Reports fetched inside the current window are ignored, so their items can be reported again. Different users do not share context.
 
 9. **HTTP report is the download document**: `GET /analyze/{job_id}/result` returns the interleaved download Markdown. Telegram chat reports stay unchanged. Jobs stored before `document_content` existed still return `report_content`.
 

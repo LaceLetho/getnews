@@ -384,8 +384,9 @@ class SentMessageCacheManager:
         self,
         recipient_key: str,
         since: datetime,
+        until: Optional[datetime] = None,
     ) -> List[str]:
-        """返回该接收者在 [since, now] 内已发送的标题，两端都包含。"""
+        """返回该接收者在 [since, until] 内已发送的标题，两端都包含。until 默认为当前时间。"""
         if not recipient_key:
             logger.info("recipient_key 为空，返回空标题列表")
             return []
@@ -394,7 +395,13 @@ class SentMessageCacheManager:
             since_utc = since.replace(tzinfo=timezone.utc)
         else:
             since_utc = since.astimezone(timezone.utc)
-        until_utc = datetime.now(timezone.utc)
+
+        if until is None:
+            until_utc = datetime.now(timezone.utc)
+        elif until.tzinfo is None:
+            until_utc = until.replace(tzinfo=timezone.utc)
+        else:
+            until_utc = until.astimezone(timezone.utc)
 
         with self._get_connection() as conn:
             cursor = conn.cursor()

@@ -177,13 +177,18 @@ class _FakeCacheManager:
             )
         return len(messages)
 
-    def get_recipient_cached_titles(self, recipient_key: str, since: datetime) -> list[str]:
-        until = datetime.now(timezone.utc)
+    def get_recipient_cached_titles(
+        self, recipient_key: str, since: datetime, until: datetime
+    ) -> list[str]:
         return [
             str(message["title"])
             for message in self.cached_messages
             if message["recipient_key"] == recipient_key and since <= message["sent_at"] <= until
         ]
+
+    def age_cached_messages(self, hours: int) -> None:
+        for message in self.cached_messages:
+            message["sent_at"] = cast(datetime, message["sent_at"]) - timedelta(hours=hours)
 
 
 class _FakeCommandHandler:
@@ -306,8 +311,12 @@ class _FakeController:
         manual_source: str = "telegram",
     ) -> dict[str, object]:
         recipient_key = self._normalize_manual_recipient_key(manual_source, chat_id)
-        since = datetime.now(timezone.utc) - timedelta(hours=48)
-        historical_titles = self.cache_manager.get_recipient_cached_titles(recipient_key, since)
+        now = datetime.now(timezone.utc)
+        historical_titles = self.cache_manager.get_recipient_cached_titles(
+            recipient_key,
+            since=now - timedelta(hours=48),
+            until=now - timedelta(hours=time_window_hours),
+        )
         self.analyze_calls.append(
             {
                 "chat_id": chat_id,
@@ -737,6 +746,7 @@ def test_analyze_user_id_same_user_reuses_its_own_dedup_context(
         first_job_id = _enqueue_and_run_job(client, "same-user", monkeypatch)
         first_result = client.get(f"/analyze/{first_job_id}/result", headers=_authorized_headers())
         assert first_result.status_code == 200
+        fake_controller.cache_manager.age_cached_messages(hours=2)
 
         second_job_id = _enqueue_and_run_job(client, "same-user", monkeypatch)
 
@@ -763,6 +773,7 @@ def test_analyze_user_id_different_users_remain_isolated(
         first_job_id = _enqueue_and_run_job(client, "user-a", monkeypatch)
         first_result = client.get(f"/analyze/{first_job_id}/result", headers=_authorized_headers())
         assert first_result.status_code == 200
+        fake_controller.cache_manager.age_cached_messages(hours=2)
 
         second_job_id = _enqueue_and_run_job(client, "user-b", monkeypatch)
 

@@ -915,7 +915,7 @@ class TestMainController:
 
         assert report_content == "# Test report"
 
-    def test_manual_outdated_history_uses_titles_from_the_last_48_hours(
+    def test_manual_outdated_history_uses_titles_between_48_hours_ago_and_window_start(
         self, manual_history_controller
     ):
         controller = manual_history_controller
@@ -933,13 +933,19 @@ class TestMainController:
         self._seed_cached_title(
             controller,
             recipient_key=recipient_key,
+            sent_at=triggered_at - timedelta(hours=4),
+            title="before analysis start title",
+        )
+        self._seed_cached_title(
+            controller,
+            recipient_key=recipient_key,
             sent_at=triggered_at - timedelta(hours=1),
-            title="recent title",
+            title="inside analysis window title",
         )
         self._seed_cached_title(
             controller,
             recipient_key=other_recipient_key,
-            sent_at=triggered_at - timedelta(hours=1),
+            sent_at=triggered_at - timedelta(hours=4),
             title="other recipient title",
         )
         self._seed_cached_title(
@@ -963,8 +969,30 @@ class TestMainController:
             "historical_titles"
         ] == [
             "inside window title",
-            "recent title",
+            "before analysis start title",
         ]
+
+    def test_manual_outdated_history_bounds_follow_analysis_window_start(
+        self, manual_history_controller
+    ):
+        controller = manual_history_controller
+        content_item = self._build_content_item()
+
+        controller.content_repository.get_content_items_since = Mock(return_value=[content_item])
+        controller.cache_repository.get_titles_since = Mock(return_value=[])
+        self._configure_manual_analysis_success(controller, content_item)
+
+        result = controller.analyze_by_time_window(chat_id="123", time_window_hours=24)
+
+        assert result["success"] is True
+        analysis_start = controller.content_repository.get_content_items_since.call_args.kwargs[
+            "since_time"
+        ]
+        controller.cache_repository.get_titles_since.assert_called_once_with(
+            "telegram:123",
+            since=analysis_start - timedelta(hours=24),
+            until=analysis_start,
+        )
 
     def test_manual_outdated_history_includes_titles_sent_after_last_success(
         self, manual_history_controller
@@ -972,7 +1000,7 @@ class TestMainController:
         controller = manual_history_controller
         content_item = self._build_content_item()
         recipient_key = controller._normalize_manual_recipient_key("api", "123")
-        prior_success = datetime.now(timezone.utc) - timedelta(hours=2)
+        prior_success = datetime.now(timezone.utc) - timedelta(hours=6)
 
         self._seed_analysis_success(controller, recipient_key, prior_success)
         self._seed_cached_title(

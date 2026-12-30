@@ -203,6 +203,25 @@ class TestLLMAnalyzerCacheIntegration:
             since=since,
         ) == ["窗口起点", "窗口内"]
 
+    def test_recipient_scoped_cached_titles_respect_inclusive_until(self):
+        since = datetime.now(timezone.utc) - timedelta(hours=48)
+        until = since + timedelta(hours=24)
+
+        self._insert_cached_message(title="窗口内", sent_at=since, recipient_key="api:42")
+        self._insert_cached_message(title="窗口终点", sent_at=until, recipient_key="api:42")
+        self._insert_cached_message(
+            title="窗口后一秒",
+            sent_at=until + timedelta(seconds=1),
+            recipient_key="api:42",
+        )
+
+        for bound in (until.astimezone(timezone(timedelta(hours=8))), until.replace(tzinfo=None)):
+            assert self.cache_manager.get_recipient_cached_titles(
+                recipient_key="api:42",
+                since=since,
+                until=bound,
+            ) == ["窗口内", "窗口终点"]
+
     def test_recipient_scoped_cached_titles_are_deterministically_ordered(self):
         since = datetime.now(timezone.utc) - timedelta(hours=48)
 

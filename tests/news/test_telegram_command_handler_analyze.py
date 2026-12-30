@@ -111,13 +111,16 @@ class _HistoricalCacheManagerStub:
             )
         return len(messages)
 
-    def get_recipient_cached_titles(self, recipient_key, since):
-        until = datetime.now(timezone.utc)
+    def get_recipient_cached_titles(self, recipient_key, since, until):
         return [
             message["title"]
             for message in self.cached_messages
             if message["recipient_key"] == recipient_key and since <= message["sent_at"] <= until
         ]
+
+    def age_cached_messages(self, hours):
+        for message in self.cached_messages:
+            message["sent_at"] -= timedelta(hours=hours)
 
 
 class _HistoricalCoordinatorStub:
@@ -173,8 +176,12 @@ class _HistoricalCoordinatorStub:
 
     def analyze_by_time_window(self, chat_id, hours):
         recipient_key = self._resolve_manual_recipient_key(chat_id, manual_source="telegram")
-        since = datetime.now(timezone.utc) - timedelta(hours=48)
-        historical_titles = self.cache_manager.get_recipient_cached_titles(recipient_key, since)
+        now = datetime.now(timezone.utc)
+        historical_titles = self.cache_manager.get_recipient_cached_titles(
+            recipient_key,
+            since=now - timedelta(hours=48),
+            until=now - timedelta(hours=hours),
+        )
         self.analyze_calls.append(
             {
                 "chat_id": chat_id,
@@ -375,6 +382,7 @@ def test_analyze_second_success_in_same_chat_reuses_prior_chat_titles():
         hours=2,
         window_description="最近 2 小时",
     )
+    coordinator.cache_manager.age_cached_messages(hours=3)
     handler._execute_analyze_and_notify(
         user_id="1",
         username="tester",
@@ -409,6 +417,7 @@ def test_analyze_different_chats_keep_historical_titles_isolated():
         hours=2,
         window_description="最近 2 小时",
     )
+    coordinator.cache_manager.age_cached_messages(hours=3)
     handler._execute_analyze_and_notify(
         user_id="1",
         username="tester",

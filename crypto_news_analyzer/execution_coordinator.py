@@ -259,21 +259,41 @@ class MainController:
             items_count=items_count,
         )
 
-    def _get_manual_historical_titles(self, recipient_key: str) -> List[str]:
+    def _get_manual_historical_titles(
+        self,
+        recipient_key: str,
+        triggered_at: datetime,
+        analysis_start: datetime,
+    ) -> List[str]:
+        """
+        获取手动分析的历史标题，用作 Outdated News。
+
+        只取回看窗口起点到本次分析时间起点之间保存的标题。
+        落在本次分析时间窗口内的标题不计入。
+
+        Args:
+            recipient_key: 接收者标识
+            triggered_at: 本次任务的触发时间
+            analysis_start: 本次任务的新闻分析时间起点
+
+        Returns:
+            按保存时间从早到晚排列的历史标题
+        """
         if self.cache_repository is None:
             self.logger.info(f"缓存仓储未初始化，recipient_key={recipient_key}，使用空历史标题集")
             return []
 
-        triggered_at = datetime.now(timezone.utc)
         since = triggered_at - timedelta(hours=RECIPIENT_CACHE_LOOKBACK_HOURS)
         historical_titles = self.cache_repository.get_titles_since(
             recipient_key,
             since=since,
+            until=analysis_start,
         )
         self.logger.info(
-            "手动分析历史标题查询完成，recipient_key=%s，since=%s，titles=%s",
+            "手动分析历史标题查询完成，recipient_key=%s，since=%s，until=%s，titles=%s",
             recipient_key,
             since.isoformat(),
+            analysis_start.isoformat(),
             len(historical_titles),
         )
         return historical_titles
@@ -2227,8 +2247,6 @@ class MainController:
         Returns:
             包含report_content和execution_id的字典
         """
-        from datetime import timezone
-
         execution_id = f"analyze_{chat_id}_{int(time.time())}"
         result = {
             "success": False,
@@ -2252,7 +2270,8 @@ class MainController:
                 if not self.initialize_system():
                     raise Exception("系统初始化失败")
 
-            since_time = datetime.now(timezone.utc) - timedelta(hours=time_window_hours)
+            triggered_at = datetime.now(timezone.utc)
+            since_time = triggered_at - timedelta(hours=time_window_hours)
 
             # 从数据库获取时间窗口内的内容
             content_items = self.content_repository.get_content_items_since(
@@ -2266,7 +2285,11 @@ class MainController:
                 result["success"] = True
                 return result
 
-            manual_historical_titles = self._get_manual_historical_titles(recipient_key)
+            manual_historical_titles = self._get_manual_historical_titles(
+                recipient_key,
+                triggered_at=triggered_at,
+                analysis_start=since_time,
+            )
 
             # 执行分析阶段
             analysis_result = self._execute_analysis_stage(

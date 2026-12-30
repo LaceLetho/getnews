@@ -589,9 +589,10 @@ class SQLiteCacheRepository(CacheRepository):
         self,
         recipient_key: str,
         since: datetime,
+        until: Optional[datetime] = None,
     ) -> List[str]:
-        """Get titles sent at or after `since` and no later than now."""
-        return self._cache.get_recipient_cached_titles(recipient_key, since=since)
+        """Get titles sent at or after `since` and no later than `until` (default: now)."""
+        return self._cache.get_recipient_cached_titles(recipient_key, since=since, until=until)
 
     def exists_by_title(
         self,
