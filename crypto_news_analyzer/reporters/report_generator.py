@@ -113,7 +113,7 @@ class ReportGenerator:
         生成发给用户下载的 Markdown 文件内容。
 
         文件按时间从早到晚罗列全部消息，保留标题、正文、时间和来源名称，
-        不包含分类标题、surprise_score 和 URL。
+        不包含分类标题、surprise_score、tick 和 URL。
 
         Args:
             data: 分析后的数据
@@ -318,7 +318,7 @@ class ReportGenerator:
         生成单个分类章节
 
         根据需求7.6、7.7、7.14实现分类章节格式化：
-        - 聊天报告包含 time、surprise_score、title、body、source 超链接
+        - 聊天报告包含 time、surprise_score、title、body、tick、source 超链接
         - 使用适当的Telegram格式化标记
 
         Args:
@@ -387,6 +387,7 @@ class ReportGenerator:
                 title=item.title,
                 body=item.body,
                 source_url=item.source,
+                tick=item.tick,
             )
 
         # 添加序号

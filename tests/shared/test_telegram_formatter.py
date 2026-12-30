@@ -396,6 +396,19 @@ class TestComplexFormatting:
         assert "example.com" in result
         assert "cointelegraph.com" in result
 
+    def test_format_message_item_shows_tick_codes(self):
+        formatter = TelegramFormatter()
+        result = formatter.format_message_item(
+            time="2024-01-01 12:00",
+            category="Stock",
+            surprise_score=80,
+            title="英伟达发布超预期指引",
+            body="数据中心收入高于市场预期。",
+            source_url="https://example.com/news/123",
+            tick=["NVDA", "BTC"],
+        )
+        assert "NVDA, BTC" in result
+
     def test_format_document_message_item_omits_score_and_url(self):
         """下载文件条目只保留时间和来源名称。"""
         formatter = TelegramFormatter()
@@ -429,6 +442,19 @@ class TestComplexFormatting:
         assert footer == "12月21日16:02|example|cointelegraph"
         assert "https://example.com/news/1" not in result
         assert "https://cointelegraph.com/news/2" not in result
+
+    def test_format_document_message_item_omits_tick_codes(self):
+        formatter = TelegramFormatter()
+        result = formatter.format_document_message_item(
+            time="Mon, 21 Dec 2026 08:02:00 +0000",
+            title="英伟达发布超预期指引",
+            body="数据中心收入高于市场预期。",
+            source_url="https://example.com/news/1",
+        )
+        footer = result.strip().split("\n")[-1]
+        assert footer == "12月21日16:02|example"
+        assert "NVDA" not in result
+        assert "BTC" not in result
 
     def test_format_data_source_status_success(self):
         """测试格式化成功的数据源状态"""

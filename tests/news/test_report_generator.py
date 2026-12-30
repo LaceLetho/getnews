@@ -209,8 +209,50 @@ class TestReportGenerator:
         # 验证包含超链接
         assert "[" in formatted and "](" in formatted
         assert "https://example.com/news/1" in formatted
-    
-    
+
+    def test_format_message_item_shows_tick(self, report_generator):
+        item = StructuredAnalysisResult(
+            time="2024-01-01 12:00",
+            category="Stock",
+            surprise_score=85,
+            title="英伟达发布超预期指引",
+            body="数据中心收入高于市场预期。",
+            source="https://example.com/news/1",
+            tick=["NVDA", "BTC"],
+        )
+
+        formatted = report_generator.format_message_item(item, 1)
+
+        assert "NVDA, BTC" in formatted
+
+    def test_generate_document_report_omits_tick(
+        self,
+        report_generator,
+        sample_crawl_status,
+    ):
+        item = StructuredAnalysisResult(
+            time="2024-01-01 12:00",
+            category="Stock",
+            surprise_score=85,
+            title="英伟达发布超预期指引",
+            body="数据中心收入高于市场预期。",
+            source="https://example.com/news/1",
+            tick=["NVDA"],
+        )
+        data = AnalyzedData(
+            categorized_items={"Stock": [item]},
+            time_window_hours=24,
+            start_time=datetime(2024, 1, 1, 0, 0),
+            end_time=datetime(2024, 1, 2, 0, 0),
+            total_items=1,
+        )
+
+        document = report_generator.generate_document_report(data, sample_crawl_status)
+        chat_report = report_generator.generate_telegram_report(data, sample_crawl_status)
+
+        assert "1月1日12:00|example" in document
+        assert "NVDA" not in document
+        assert "NVDA" in chat_report
     
     def test_generate_telegram_report_complete(
         self,

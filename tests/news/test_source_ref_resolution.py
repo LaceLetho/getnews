@@ -24,15 +24,18 @@ URLS = [
 ]
 
 
-def _indexed_result(source, title="标题") -> IndexedAnalysisResult:
-    return IndexedAnalysisResult(
-        time="Mon, 01 Jan 2024 12:00:00 +0000",
-        category="Whale",
-        surprise_score=80,
-        title=title,
-        body="正文",
-        source=source,
-    )
+def _indexed_result(source, title="标题", tick=None) -> IndexedAnalysisResult:
+    payload = {
+        "time": "Mon, 01 Jan 2024 12:00:00 +0000",
+        "category": "Whale",
+        "surprise_score": 80,
+        "title": title,
+        "body": "正文",
+        "source": source,
+    }
+    if tick is not None:
+        payload["tick"] = tick
+    return IndexedAnalysisResult(**payload)
 
 
 def test_source_schema_exposed_to_model_is_message_number_list():
@@ -42,6 +45,7 @@ def test_source_schema_exposed_to_model_is_message_number_list():
     assert source_schema["type"] == "array"
     assert source_schema["items"]["type"] == "integer"
     assert "related_sources" not in schema["properties"]
+    assert "tick" in schema["properties"]
 
 
 def test_resolve_message_numbers_to_input_urls():
@@ -55,6 +59,15 @@ def test_resolve_message_numbers_to_input_urls():
         "https://example.com/news/1",
         "https://example.com/news/3",
     ]
+
+
+def test_resolve_preserves_tick_codes():
+    resolved = resolve_indexed_analysis_results(
+        [_indexed_result(source=[1], tick=["nvda", "BTC"])],
+        URLS,
+    )
+
+    assert resolved[0].tick == ["NVDA", "BTC"]
 
 
 def test_numeric_string_is_treated_as_message_number():
@@ -117,6 +130,7 @@ def test_integer_payload_parses_as_indexed_batch_and_url_payload_stays_resolved(
                         "title": "标题",
                         "body": "正文",
                         "source": [1, 2],
+                        "tick": ["ETH"],
                     }
                 ]
             }
@@ -143,6 +157,7 @@ def test_integer_payload_parses_as_indexed_batch_and_url_payload_stays_resolved(
 
     assert isinstance(indexed, IndexedBatchAnalysisResult)
     assert indexed.results[0].source == [1, 2]
+    assert indexed.results[0].tick == ["ETH"]
     assert resolved.results[0].source == ["https://example.com/news/1"]
 
 

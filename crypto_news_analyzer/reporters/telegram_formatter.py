@@ -477,11 +477,12 @@ class TelegramFormatter:
         title: str,
         body: str,
         source_url: Union[str, List[str]],
+        tick: Optional[List[str]] = None,
     ) -> str:
         """格式化单条消息项
 
         根据需求7.6和7.7实现消息格式化：
-        - 包含大模型返回的所有字段（time、category、surprise_score、title、body、source）
+        - 包含大模型返回的所有字段（time、category、surprise_score、title、body、source、tick）
         - 将 source 中的每个 URL 格式化为 Telegram 超链接
         - 将 RFC 2822 格式时间转换为东八区显示
 
@@ -492,6 +493,7 @@ class TelegramFormatter:
             title: 标题
             body: 正文
             source_url: 来源 URL，或这条结果的全部来源 URL
+            tick: 关联的股票或虚拟币代码
 
         Returns:
             格式化后的消息项
@@ -507,10 +509,15 @@ class TelegramFormatter:
         message = (
             f"*{self.escape_special_characters(title)}*\n{self.escape_special_characters(body)}\n"
         )
-        message += (
-            f"{self.escape_special_characters(simplified_time)} | {surprise_score} | "
-            f"{' | '.join(source_links)}"
-        )
+        footer_parts = [
+            self.escape_special_characters(simplified_time),
+            str(surprise_score),
+        ]
+        tick_text = self._format_tick_codes(tick)
+        if tick_text:
+            footer_parts.append(tick_text)
+        footer_parts.append(" | ".join(source_links))
+        message += " | ".join(footer_parts)
 
         return message
 
@@ -523,7 +530,7 @@ class TelegramFormatter:
     ) -> str:
         """格式化下载文件中的单条消息。
 
-        只保留标题、正文、时间和来源名称，不展示 surprise_score 和 URL。
+        只保留标题、正文、时间和来源名称，不展示 surprise_score、tick 和 URL。
         同一来源名称只保留一次。
 
         Args:
@@ -554,6 +561,13 @@ class TelegramFormatter:
         message += "|".join(footer_parts)
 
         return message
+
+    def _format_tick_codes(self, tick: Optional[List[str]]) -> str:
+        """把关联代码格式化成报告页脚文本。"""
+        if not tick:
+            return ""
+        codes = [self.escape_special_characters(code) for code in tick if code]
+        return ", ".join(codes)
 
     def format_data_source_status(
         self, source_name: str, status: str, item_count: int, error_message: Optional[str] = None

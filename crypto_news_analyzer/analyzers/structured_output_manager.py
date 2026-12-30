@@ -33,6 +33,27 @@ def _promote_surprise_score(payload: Dict[str, Any]) -> None:
     payload.pop("weight_score", None)
 
 
+def normalize_tick_list(value: Any) -> List[str]:
+    """把 tick 收成去重后的大写代码列表。"""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        items: List[Any] = [value]
+    elif isinstance(value, list):
+        items = value
+    else:
+        return []
+
+    normalized: List[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            continue
+        code = item.strip().upper()
+        if code and code not in normalized:
+            normalized.append(code)
+    return normalized
+
+
 class StructuredOutputLibrary(Enum):
     """支持的结构化输出库"""
 
@@ -74,6 +95,7 @@ class StructuredAnalysisResult(BaseModel):
                     "https://example.com/news/123",
                     "https://example.com/related1",
                 ],
+                "tick": ["ETH"],
             }
         }
     }
@@ -86,6 +108,10 @@ class StructuredAnalysisResult(BaseModel):
     title: str = Field(..., min_length=1, description="Chinese title")
     body: str = Field(..., min_length=1, description="Chinese body content")
     source: List[str] = Field(..., description="Original URLs for this result")
+    tick: List[str] = Field(
+        default_factory=list,
+        description="Stock or crypto tickers strongly related to this result",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -170,6 +196,12 @@ class StructuredAnalysisResult(BaseModel):
             if url not in validated:
                 validated.append(url)
         return validated
+
+    @field_validator("tick", mode="before")
+    @classmethod
+    def validate_tick(cls, value: Any) -> List[str]:
+        """验证并规范化关联代码。"""
+        return normalize_tick_list(value)
 
     @property
     def summary(self) -> str:
@@ -260,6 +292,10 @@ class IndexedAnalysisResult(BaseModel):
     title: str = Field(..., min_length=1, description="Chinese title")
     body: str = Field(..., min_length=1, description="Chinese body content")
     source: MessageSourceList = Field(..., description="Message numbers for this result")
+    tick: List[str] = Field(
+        default_factory=list,
+        description="Stock or crypto tickers strongly related to this result",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -301,6 +337,11 @@ class IndexedAnalysisResult(BaseModel):
         if not isinstance(value, str) or not value.strip():
             raise ValueError("字段不能为空")
         return value.strip()
+
+    @field_validator("tick", mode="before")
+    @classmethod
+    def validate_tick(cls, value: Any) -> List[str]:
+        return normalize_tick_list(value)
 
 
 class IndexedBatchAnalysisResult(BaseModel):
@@ -353,6 +394,7 @@ def resolve_indexed_analysis_results(
                 title=result.title,
                 body=result.body,
                 source=resolved_urls,
+                tick=normalize_tick_list(getattr(result, "tick", [])),
             )
         )
 
@@ -1338,7 +1380,8 @@ class StructuredOutputManager:
             "surprise_score": "0-100 的整数，表示超出预期的程度",
             "title": "标题",
             "body": "正文",
-            "source": [1]
+            "source": [1],
+            "tick": ["NVDA", "BTC"]
         }
     ]
 }
@@ -1354,7 +1397,8 @@ class StructuredOutputManager:
     "surprise_score": "0-100 的整数，表示超出预期的程度",
     "title": "标题",
     "body": "正文",
-    "source": "原始 URL"
+    "source": "原始 URL",
+    "tick": ["NVDA", "BTC"]
 }
 """
 
@@ -1475,6 +1519,18 @@ class StructuredOutputManager:
                         url.startswith("http://") or url.startswith("https://")
                     ):
                         errors.append("source必须是有效的URL")
+                        break
+
+        if "tick" in result and result["tick"] is not None:
+            tick_values = result["tick"]
+            if isinstance(tick_values, str):
+                tick_values = [tick_values]
+            if not isinstance(tick_values, list):
+                errors.append("tick必须是字符串列表")
+            else:
+                for code in tick_values:
+                    if not isinstance(code, str):
+                        errors.append("tick必须是字符串列表")
                         break
 
         return errors
@@ -1902,6 +1958,7 @@ class StructuredOutputManager:
                 "https://example.com/news/123",
                 "https://etherscan.io/tx/0x123",
             ],
+            "tick": ["ETH"],
         }
 
         if batch_mode:
@@ -1918,6 +1975,7 @@ class StructuredOutputManager:
                             "https://example.com/news/456",
                             "https://sec.gov/announcement/456",
                         ],
+                        "tick": ["BTC"],
                     },
                 ]
             }

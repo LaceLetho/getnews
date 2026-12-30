@@ -44,6 +44,48 @@ class TestStructuredAnalysisResult:
         assert result.title == "某巨鲸地址转移10000 ETH到交易所"
         assert result.body == "某巨鲸地址转移10000 ETH到交易所"
         assert result.source == ["https://example.com/news/123"]
+        assert result.tick == []
+
+    def test_tick_list_is_normalized(self):
+        """tick 收成去重大写代码列表。"""
+        result = StructuredAnalysisResult(
+            time="2024-01-01 12:00",
+            category="Stock",
+            surprise_score=85,
+            title="英伟达发布超预期指引",
+            body="数据中心收入高于市场预期。",
+            source="https://example.com/news/123",
+            tick=[" nvda ", "BTC", "NVDA", ""],
+        )
+
+        assert result.tick == ["NVDA", "BTC"]
+
+    def test_tick_accepts_single_string(self):
+        """单个 tick 字符串也会收成列表。"""
+        result = StructuredAnalysisResult(
+            time="2024-01-01 12:00",
+            category="Stock",
+            surprise_score=85,
+            title="英伟达发布超预期指引",
+            body="数据中心收入高于市场预期。",
+            source="https://example.com/news/123",
+            tick="nvda",
+        )
+
+        assert result.tick == ["NVDA"]
+
+    def test_missing_tick_defaults_to_empty_list(self):
+        """模型漏写 tick 时结果仍可解析。"""
+        result = StructuredAnalysisResult(
+            time="2024-01-01 12:00",
+            category="MacroLiquidity",
+            surprise_score=70,
+            title="美联储意外加息",
+            body="隔夜利率路径被重新定价。",
+            source="https://example.com/news/123",
+        )
+
+        assert result.tick == []
 
     def test_surprise_score_validation(self):
         """测试surprise_score的范围验证"""
@@ -239,6 +281,7 @@ class TestStructuredOutputManager:
         assert "title" in schema["properties"]
         assert "body" in schema["properties"]
         assert "source" in schema["properties"]
+        assert "tick" in schema["properties"]
 
     def test_setup_output_schema(self):
         """测试设置自定义schema"""
@@ -356,6 +399,7 @@ class TestStructuredOutputManager:
         assert "title" in example
         assert "body" in example
         assert "source" in example
+        assert "tick" in example
 
     def test_create_example_response_batch(self):
         """测试创建批量示例响应"""
