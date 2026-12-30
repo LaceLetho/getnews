@@ -18,6 +18,23 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass
+class HourlyTickReturn:
+    """单个 tick 在某根小时 K 线收盘时刻的涨跌幅。"""
+
+    close_time: datetime
+    tick: str
+    return_pct: float
+
+
+@dataclass
+class HourlyReturnSeries:
+    """按本次汇总 tick 顺序排列的小时涨跌幅序列。"""
+
+    tick_order: List[str]
+    points: List[HourlyTickReturn]
+
+
+@dataclass
 class AnalyzedData:
     """分析后的数据容器"""
 
@@ -27,6 +44,7 @@ class AnalyzedData:
     end_time: datetime
     total_items: int
     model_info: Optional[str] = None  # 使用的模型信息
+    hourly_returns: Optional[HourlyReturnSeries] = None  # 下载文件交织用的小时涨跌幅
 
 
 class ReportGenerator:
@@ -113,7 +131,8 @@ class ReportGenerator:
         生成发给用户下载的 Markdown 文件内容。
 
         文件按时间从早到晚罗列全部消息，保留标题、正文、时间和来源名称，
-        不包含分类标题、surprise_score、tick 和 URL。
+        不包含分类标题、surprise_score、消息页脚 tick 和 URL。若提供小时涨跌幅，
+        则在对应收盘时刻插入紧凑小时行。
 
         Args:
             data: 分析后的数据
@@ -129,18 +148,131 @@ class ReportGenerator:
         report_sections.append(header)
 
         items = self._collect_document_items(data.categorized_items)
-        if not items:
+        hourly_events = self._collect_hourly_return_events(data.hourly_returns)
+        if not items and not hourly_events:
             no_content = self.formatter.format_section_header("分析结果", "📊")
             no_content += "\n暂无符合条件的内容。"
             report_sections.append(no_content)
         else:
+            report_sections.append(self._render_document_body(items, hourly_events))
+
+        return self._finalize_report(report_sections, data.model_info)
+
+    def _render_document_body(
+        self,
+        items: List[StructuredAnalysisResult],
+        hourly_events: List[Tuple[datetime, str]],
+    ) -> str:
+        """按时间交织小时行与消息；无小时数据时保持原有纯消息输出。"""
+        if not hourly_events:
             message_items = [
                 self.format_message_item(item, index, for_document=True)
                 for index, item in enumerate(items, 1)
             ]
-            report_sections.append("".join(message_items).strip())
+            return "".join(message_items).strip()
 
-        return self._finalize_report(report_sections, data.model_info)
+        merged_events: List[
+            Tuple[Tuple[int, datetime, int], Optional[str], Optional[StructuredAnalysisResult]]
+        ] = []
+        for close_time, line in hourly_events:
+            merged_events.append(((0, close_time, 0), line, None))
+        for item in items:
+            parsed = parse_news_item_time(item.time)
+            if parsed is None:
+                sort_key = (1, datetime.max.replace(tzinfo=UTC_PLUS_8), 1)
+            else:
+                sort_key = (0, parsed, 1)
+            merged_events.append((sort_key, None, item))
+
+        merged_events.sort(key=lambda event: event[0])
+
+        blocks: List[str] = []
+        news_index = 1
+        for _, hourly_line, news_item in merged_events:
+            if hourly_line is not None:
+                blocks.append(hourly_line)
+                continue
+            if news_item is None:
+                continue
+            blocks.append(
+                self.format_message_item(news_item, news_index, for_document=True).strip()
+            )
+            news_index += 1
+        return "\n\n".join(blocks)
+
+    def _collect_hourly_return_events(
+        self, hourly_returns: Optional[HourlyReturnSeries]
+    ) -> List[Tuple[datetime, str]]:
+        """把同一收盘时刻的涨跌幅收成一行，并按时间排序。"""
+        if hourly_returns is None or not hourly_returns.points:
+            return []
+
+        grouped: Dict[datetime, Dict[str, float]] = {}
+        first_seen_ticks: List[str] = []
+        for point in hourly_returns.points:
+            tick = point.tick.strip()
+            if not tick:
+                continue
+            close_time = self._normalize_hourly_close_time(point.close_time)
+            tick_returns = grouped.setdefault(close_time, {})
+            if tick not in tick_returns:
+                tick_returns[tick] = point.return_pct
+            if tick not in first_seen_ticks:
+                first_seen_ticks.append(tick)
+
+        tick_order: List[str] = []
+        for tick in hourly_returns.tick_order:
+            cleaned = tick.strip() if tick else ""
+            if cleaned and cleaned not in tick_order:
+                tick_order.append(cleaned)
+        if not tick_order:
+            tick_order = first_seen_ticks
+        else:
+            for tick in first_seen_ticks:
+                if tick not in tick_order:
+                    tick_order.append(tick)
+
+        events: List[Tuple[datetime, str]] = []
+        for close_time in sorted(grouped):
+            line = self._format_hourly_return_line(close_time, grouped[close_time], tick_order)
+            if line:
+                events.append((close_time, line))
+        return events
+
+    @staticmethod
+    def _normalize_hourly_close_time(close_time: datetime) -> datetime:
+        """把收盘时刻归一到东八区整分，便于与消息时间对齐。"""
+        if close_time.tzinfo is None:
+            close_time = close_time.replace(tzinfo=UTC_PLUS_8)
+        else:
+            close_time = close_time.astimezone(UTC_PLUS_8)
+        return close_time.replace(second=0, microsecond=0)
+
+    @staticmethod
+    def _format_hourly_return_pct(return_pct: float) -> str:
+        """百分比保留两位小数，正数带前导加号。"""
+        rounded = round(return_pct, 2)
+        if rounded == 0:
+            return "0.00%"
+        if rounded > 0:
+            return f"+{rounded:.2f}%"
+        return f"{rounded:.2f}%"
+
+    def _format_hourly_return_line(
+        self,
+        close_time: datetime,
+        tick_returns: Dict[str, float],
+        tick_order: List[str],
+    ) -> str:
+        """生成紧凑小时行；该时刻没有行情的 tick 不出现。"""
+        parts = [f"{close_time.month}月{close_time.day}日{close_time.strftime('%H:%M')}"]
+        for tick in tick_order:
+            if tick not in tick_returns:
+                continue
+            parts.append(f"{tick}{self._format_hourly_return_pct(tick_returns[tick])}")
+        if len(parts) == 1:
+            return ""
+        return "|".join(parts)
 
     def _collect_document_items(
         self, categorized_items: Dict[str, List[StructuredAnalysisResult]]
@@ -554,7 +686,7 @@ def categorize_analysis_results(
     Returns:
         按分类组织的字典
     """
-    categorized = {}
+    categorized: Dict[str, List[StructuredAnalysisResult]] = {}
 
     for result in results:
         category = result.category
@@ -570,6 +702,7 @@ def create_analyzed_data(
     analysis_results: List[StructuredAnalysisResult],
     time_window_hours: int,
     model_info: Optional[str] = None,
+    hourly_returns: Optional[HourlyReturnSeries] = None,
 ) -> AnalyzedData:
     """
     创建分析数据对象
@@ -579,6 +712,7 @@ def create_analyzed_data(
         analysis_results: 所有分析结果列表
         time_window_hours: 时间窗口（小时）
         model_info: 使用的模型信息
+        hourly_returns: 可选的小时涨跌幅序列，供下载文件交织写入
 
     Returns:
         AnalyzedData对象
@@ -593,4 +727,5 @@ def create_analyzed_data(
         end_time=now,
         total_items=len(analysis_results),
         model_info=model_info,
+        hourly_returns=hourly_returns,
     )
