@@ -157,7 +157,7 @@ class TestHourlyReturnRouting:
         assert series.points[0].return_pct == pytest.approx(1.0)
 
     def test_us_cash_session_uses_yahoo_and_overnight_uses_binance(self) -> None:
-        cash_close = datetime(2026, 12, 30, 15, 30, tzinfo=UTC)  # 10:30 ET
+        cash_close = datetime(2026, 12, 30, 16, 0, tzinfo=UTC)  # 11:00 ET
         overnight_close = datetime(2026, 12, 31, 2, 0, tzinfo=UTC)  # 21:00 ET
         start = datetime(2026, 12, 30, 14, 0, tzinfo=UTC)
         end = datetime(2026, 12, 31, 3, 0, tzinfo=UTC)
@@ -165,7 +165,7 @@ class TestHourlyReturnRouting:
         yahoo = Mock(return_value=[_yahoo_return("NVDA", cash_close, 101.0, 100.0)])
         binance = Mock(
             return_value=[
-                _binance_return("NVDA", "NVDAUSDT", cash_close.replace(minute=0), 201.0, 200.0),
+                _binance_return("NVDA", "NVDAUSDT", cash_close, 201.0, 200.0),
                 _binance_return("NVDA", "NVDAUSDT", overnight_close, 202.0, 200.0),
             ]
         )
@@ -192,13 +192,13 @@ class TestHourlyReturnRouting:
         pcts = _pct_by_close(series, "NVDA")
         assert pcts[cash_close] == pytest.approx(1.0)
         assert pcts[overnight_close] == pytest.approx(1.0)
-        assert cash_close.replace(minute=0) not in pcts
+        assert all(close_time.minute == 0 for close_time in pcts)
 
     def test_hk_lunch_and_kr_after_close_use_binance(self) -> None:
         hk_cash = datetime(2026, 12, 30, 3, 0, tzinfo=UTC)  # 11:00 HKT
         hk_lunch = datetime(2026, 12, 30, 5, 0, tzinfo=UTC)  # 13:00 HKT
         kr_cash = datetime(2026, 12, 30, 2, 0, tzinfo=UTC)  # 11:00 KST
-        kr_after = datetime(2026, 12, 30, 7, 0, tzinfo=UTC)  # 16:00 KST
+        kr_after = datetime(2026, 12, 30, 8, 0, tzinfo=UTC)  # 17:00 KST
         start = datetime(2026, 12, 30, 1, 0, tzinfo=UTC)
         end = datetime(2026, 12, 30, 8, 0, tzinfo=UTC)
 
@@ -271,14 +271,14 @@ class TestHourlyReturnRouting:
         assert pcts[cash_close] == pytest.approx(5.0)
 
     def test_stock_session_fill_reuses_one_binance_series(self) -> None:
-        cash_close = datetime(2026, 12, 30, 15, 30, tzinfo=UTC)  # 10:30 ET
+        cash_close = datetime(2026, 12, 30, 16, 0, tzinfo=UTC)  # 11:00 ET
         overnight_close = datetime(2026, 12, 31, 2, 0, tzinfo=UTC)  # 21:00 ET
         start = datetime(2026, 12, 30, 14, 0, tzinfo=UTC)
         end = datetime(2026, 12, 31, 3, 0, tzinfo=UTC)
         yahoo = Mock(return_value=[_yahoo_return("NVDA", cash_close, 101.0, 100.0)])
         binance = Mock(
             return_value=[
-                _binance_return("NVDA", "NVDAUSDT", cash_close.replace(minute=0), 201.0, 200.0),
+                _binance_return("NVDA", "NVDAUSDT", cash_close, 201.0, 200.0),
                 _binance_return("NVDA", "NVDAUSDT", overnight_close, 202.0, 200.0),
             ]
         )
@@ -297,7 +297,7 @@ class TestHourlyReturnRouting:
         pcts = _pct_by_close(series, "NVDA")
         assert pcts[cash_close] == pytest.approx(1.0)
         assert pcts[overnight_close] == pytest.approx(1.0)
-        assert cash_close.replace(minute=0) not in pcts
+        assert all(close_time.minute == 0 for close_time in pcts)
 
     def test_single_tick_failure_does_not_block_other_ticks(
         self, caplog: pytest.LogCaptureFixture
@@ -329,7 +329,7 @@ class TestHourlyReturnRouting:
         assert "invalid symbol" in caplog.text
 
     def test_nvda_reaches_yahoo_when_exchange_info_unavailable(self) -> None:
-        cash_close = datetime(2026, 12, 30, 15, 30, tzinfo=UTC)  # 10:30 ET
+        cash_close = datetime(2026, 12, 30, 16, 0, tzinfo=UTC)  # 11:00 ET
         start = datetime(2026, 12, 30, 14, 0, tzinfo=UTC)
         end = datetime(2026, 12, 30, 16, 0, tzinfo=UTC)
         client = Mock()
@@ -339,7 +339,7 @@ class TestHourlyReturnRouting:
         yahoo = Mock(return_value=[_yahoo_return("NVDA", cash_close, 101.0, 100.0)])
         binance = Mock(
             return_value=[
-                _binance_return("NVDA", "NVDAUSDT", cash_close.replace(minute=0), 201.0, 200.0),
+                _binance_return("NVDA", "NVDAUSDT", cash_close, 201.0, 200.0),
             ]
         )
 
@@ -357,7 +357,7 @@ class TestHourlyReturnRouting:
         yahoo.assert_called_once()
         pcts = _pct_by_close(series, "NVDA")
         assert pcts[cash_close] == pytest.approx(1.0)
-        assert cash_close.replace(minute=0) not in pcts
+        assert all(close_time.minute == 0 for close_time in pcts)
 
     def test_listed_crypto_stays_crypto_when_exchange_info_loaded(self) -> None:
         client = Mock()
@@ -417,6 +417,58 @@ class TestNoCrossVenueDivision:
         assert pcts[yahoo_next_pre] != pytest.approx(mixed_binance_to_yahoo)
         assert abs(mixed_yahoo_to_binance) > 50.0
         assert abs(mixed_binance_to_yahoo) > 40.0
+
+    def test_hk_close_and_kr_close_keep_yahoo_on_clock_hour(self) -> None:
+        hk_close = datetime(2026, 12, 30, 8, 0, tzinfo=UTC)  # 16:00 HKT
+        hk_after = datetime(2026, 12, 30, 9, 0, tzinfo=UTC)  # 17:00 HKT
+        kr_close = datetime(2026, 12, 30, 7, 0, tzinfo=UTC)  # 16:00 KST
+        kr_after = datetime(2026, 12, 30, 8, 0, tzinfo=UTC)  # 17:00 KST
+
+        hk_points = stitch_stock_hourly_returns(
+            "0700.HK",
+            [_yahoo_return("0700.HK", hk_close, 50.5, 50.0)],
+            [
+                _binance_return("0700.HK", "HK0700USDT", hk_close, 80.8, 80.0),
+                _binance_return("0700.HK", "HK0700USDT", hk_after, 81.6, 80.8),
+            ],
+            [_binance_return("0700.HK", "HK0700USDT", hk_after, 81.6, 80.8)],
+            contract=HK_CONTRACT,
+        )
+        kr_points = stitch_stock_hourly_returns(
+            "005930.KS",
+            [_yahoo_return("005930.KS", kr_close, 70.7, 70.0)],
+            [
+                _binance_return("005930.KS", "SAMSUNGUSDT", kr_close, 90.9, 90.0),
+                _binance_return("005930.KS", "SAMSUNGUSDT", kr_after, 91.8, 90.9),
+            ],
+            [_binance_return("005930.KS", "SAMSUNGUSDT", kr_after, 91.8, 90.9)],
+            contract=KR_CONTRACT,
+        )
+
+        hk_pcts = {point.close_time: point.return_pct for point in hk_points}
+        kr_pcts = {point.close_time: point.return_pct for point in kr_points}
+        assert hk_pcts[hk_close] == pytest.approx(1.0)
+        assert hk_pcts[hk_after] == pytest.approx((81.6 / 80.8 - 1.0) * 100.0)
+        assert kr_pcts[kr_close] == pytest.approx(1.0)
+        assert kr_pcts[kr_after] == pytest.approx((91.8 / 90.9 - 1.0) * 100.0)
+        mixed_hk = (80.8 / 50.0 - 1.0) * 100.0
+        mixed_kr = (90.9 / 70.0 - 1.0) * 100.0
+        assert hk_pcts[hk_close] != pytest.approx(mixed_hk)
+        assert kr_pcts[kr_close] != pytest.approx(mixed_kr)
+
+    def test_half_hour_yahoo_rows_are_dropped(self) -> None:
+        half_hour = datetime(2026, 12, 30, 15, 30, tzinfo=UTC)
+        clock_hour = datetime(2026, 12, 30, 16, 0, tzinfo=UTC)
+        points = stitch_stock_hourly_returns(
+            "NVDA",
+            [_yahoo_return("NVDA", half_hour, 101.0, 100.0)],
+            [_binance_return("NVDA", "NVDAUSDT", clock_hour, 201.0, 200.0)],
+            [],
+            contract=NVDA_CONTRACT,
+        )
+        pcts = {point.close_time: point.return_pct for point in points}
+        assert half_hour not in pcts
+        assert pcts[clock_hour] == pytest.approx(0.5)
 
 
 class TestReportingStageWiring:
