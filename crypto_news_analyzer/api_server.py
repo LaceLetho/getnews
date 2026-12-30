@@ -531,6 +531,14 @@ def ensure_semantic_search_supported(controller: MainController) -> None:
         raise HTTPException(status_code=status_code, detail=message) from exc
 
 
+def _http_analyze_report(result: dict[str, Any]) -> str:
+    """Return download-document Markdown, falling back to the chat report for old jobs."""
+    document_content = result.get("document_content")
+    if document_content:
+        return str(document_content)
+    return str(result.get("report_content", ""))
+
+
 def _request_to_job_record(request: AnalysisRequest) -> AnalyzeJobRecord:
     result = request.result or {}
     error_message = request.error_message
@@ -545,7 +553,7 @@ def _request_to_job_record(request: AnalysisRequest) -> AnalyzeJobRecord:
         created_at=request.created_at.isoformat(),
         started_at=_datetime_to_iso(request.started_at),
         completed_at=_datetime_to_iso(request.completed_at),
-        report=str(result.get("report_content", "")),
+        report=_http_analyze_report(result),
         items_processed=int(result.get("items_processed", 0)),
         error=error_message,
         final_report_messages=list(result.get("final_report_messages", [])),
@@ -559,6 +567,7 @@ def _build_analysis_request_from_job(
     result: dict[str, Any] = {
         "success": job.status == "completed",
         "report_content": job.report,
+        "document_content": job.report,
         "items_processed": job.items_processed,
         "errors": [job.error] if job.error else [],
         "final_report_messages": list(job.final_report_messages),
