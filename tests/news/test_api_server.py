@@ -46,6 +46,17 @@ def _analyze_request(hours: int = 1, user_id: str = "user-123") -> dict[str, obj
     return {"hours": hours, "user_id": user_id}
 
 
+CHAT_REPORT = "# Chat Report"
+INTERLEAVED_DOCUMENT = (
+    "12月30日13:00|BTC+0.42%|ETH-0.18%|HYPE-1.20%\n"
+    "12月30日13:02|*某条消息标题*\n"
+    "正文\n"
+    "12月30日13:02|example\n"
+    "12月30日13:30|0700.HK+0.15%\n"
+    "12月30日14:00|BTC-0.11%|ETH+0.05%|NVDA-1.05%"
+)
+
+
 def _rss_datasource_request(
     name: str = "CoinDesk",
     tags: Optional[list[str]] = None,
@@ -322,7 +333,7 @@ class _FakeController:
         return {
             "success": True,
             "report_content": f"# Report {chat_id} run {call_count}",
-            "document_content": f"document-{chat_id}-run-{call_count}",
+            "document_content": f"{INTERLEAVED_DOCUMENT}\n{chat_id}-run-{call_count}",
             "items_processed": 1,
             "errors": [],
             "final_report_messages": [
@@ -392,7 +403,7 @@ def _enqueue_and_run_job(
         json=_analyze_request(hours=1, user_id=user_id),
     )
     assert response.status_code == 202
-    job_id = response.json()["job_id"]
+    job_id = str(response.json()["job_id"])
     api_server._run_analyze_job(job_id, app_state)
     return job_id
 
@@ -584,8 +595,8 @@ def test_analyze_result_returns_completed_payload(
             completed_at=datetime.fromisoformat("2026-03-26T00:01:00+00:00"),
             result={
                 "success": True,
-                "report_content": "# Chat Report",
-                "document_content": "12月30日13:02|example",
+                "report_content": CHAT_REPORT,
+                "document_content": INTERLEAVED_DOCUMENT,
                 "items_processed": 3,
                 "errors": [],
                 "final_report_messages": [],
@@ -604,11 +615,14 @@ def test_analyze_result_returns_completed_payload(
         "success": True,
         "job_id": "job-123",
         "status": "completed",
-        "report": "12月30日13:02|example",
+        "report": INTERLEAVED_DOCUMENT,
         "items_processed": 3,
         "time_window_hours": 2,
         "error": None,
     }
+    assert "12月30日13:00|BTC+0.42%|ETH-0.18%|HYPE-1.20%" in response.json()["report"]
+    assert "12月30日13:02|example" in response.json()["report"]
+    assert response.json()["report"] != CHAT_REPORT
 
 
 def test_analyze_result_falls_back_to_report_content_for_old_jobs(
@@ -651,6 +665,41 @@ def test_analyze_result_falls_back_to_report_content_for_old_jobs(
         "time_window_hours": 2,
         "error": None,
     }
+
+
+def test_analyze_result_falls_back_when_document_content_is_empty(
+    monkeypatch: pytest.MonkeyPatch,
+    db_analysis_repository,
+):
+    repo = cast(SQLiteAnalysisRepository, db_analysis_repository["repo"])
+    repo.save(
+        AnalysisRequest(
+            id="job-empty-document",
+            recipient_key="api:user-123",
+            time_window_hours=2,
+            created_at=datetime.fromisoformat("2026-03-26T00:00:00+00:00"),
+            status="completed",
+            started_at=datetime.fromisoformat("2026-03-26T00:00:03+00:00"),
+            completed_at=datetime.fromisoformat("2026-03-26T00:01:00+00:00"),
+            result={
+                "success": True,
+                "report_content": CHAT_REPORT,
+                "document_content": "",
+                "items_processed": 3,
+                "errors": [],
+                "final_report_messages": [],
+                "success_persisted": True,
+            },
+            source="api",
+        )
+    )
+    app = _build_test_app(monkeypatch, _FakeController(analysis_repository=repo))
+
+    with TestClient(app) as client:
+        response = client.get("/analyze/job-empty-document/result", headers=_authorized_headers())
+
+    assert response.status_code == 200
+    assert response.json()["report"] == CHAT_REPORT
 
 
 @pytest.mark.parametrize("user_id", ["", "   ", "has space", "user!", "中文", "a" * 129])
@@ -782,7 +831,8 @@ def test_analyze_job_persists_across_repository_reinitialization(
         result_response = client.get(f"/analyze/{job_id}/result", headers=_authorized_headers())
         assert result_response.status_code == 200
         assert result_response.json()["success"] is True
-        assert result_response.json()["report"] == "document-persist-user-run-1"
+        assert result_response.json()["report"] == (f"{INTERLEAVED_DOCUMENT}\npersist-user-run-1")
+        assert result_response.json()["report"] != "# Report persist-user run 1"
 
         restart_manager.close()
 

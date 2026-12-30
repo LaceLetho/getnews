@@ -403,7 +403,7 @@ class TestReportGenerator:
         time: str,
         title: str,
         tick: Optional[List[str]] = None,
-        source: str = "https://example.com/news/1",
+        source: Optional[List[str]] = None,
     ) -> StructuredAnalysisResult:
         return StructuredAnalysisResult(
             time=time,
@@ -411,7 +411,7 @@ class TestReportGenerator:
             surprise_score=85,
             title=title,
             body=title,
-            source=source,
+            source=source or ["https://example.com/news/1"],
             tick=tick or [],
         )
 
@@ -465,7 +465,7 @@ class TestReportGenerator:
             "2026-12-30 13:30",
             "港股午后消息",
             tick=["0700.HK"],
-            source="https://example.com/news/2",
+            source=["https://example.com/news/2"],
         )
         hourly_returns = HourlyReturnSeries(
             tick_order=["BTC", "ETH", "HYPE", "0700.HK", "NVDA"],
@@ -497,6 +497,9 @@ class TestReportGenerator:
         assert document.find("港股午后消息") < document.find(hourly_1400)
         assert "12月30日13:02|example" in document
         assert "BTC" not in document.split("某条消息标题", 1)[1].split("港股午后消息", 1)[0]
+        assert hourly_1300.count("|") == 3
+        assert "+0.42%" in hourly_1300
+        assert "-1.20%" in hourly_1300
 
     def test_generate_document_report_hourly_line_precedes_news_at_same_time(
         self,
