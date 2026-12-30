@@ -41,7 +41,7 @@
 - Robinhood（HOOD）
 - Anthropic（ANT）
 - SpaceX（SPCX）
-- OpenAI
+- OpenAI (未上市)
 - DeepSeek（深度求索）
 - ByteDance（字节跳动）
 - AMD
