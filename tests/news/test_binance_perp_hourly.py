@@ -284,10 +284,16 @@ class TestSessionFill:
     def test_hk_and_kr_off_hours_are_fill_hours(self):
         hk_lunch = datetime(2026, 12, 30, 5, 0, tzinfo=UTC)  # 13:00 HKT
         hk_cash = datetime(2026, 12, 30, 3, 0, tzinfo=UTC)  # 11:00 HKT
-        kr_after = datetime(2026, 12, 30, 7, 0, tzinfo=UTC)  # 16:00 KST
+        hk_close = datetime(2026, 12, 30, 8, 0, tzinfo=UTC)  # 16:00 HKT
+        hk_after = datetime(2026, 12, 30, 9, 0, tzinfo=UTC)  # 17:00 HKT
+        kr_close = datetime(2026, 12, 30, 7, 0, tzinfo=UTC)  # 16:00 KST
+        kr_after = datetime(2026, 12, 30, 8, 0, tzinfo=UTC)  # 17:00 KST
         kr_cash = datetime(2026, 12, 30, 2, 0, tzinfo=UTC)  # 11:00 KST
         assert is_binance_session_fill_hour("0700.HK", hk_lunch) is True
         assert is_binance_session_fill_hour("0700.HK", hk_cash) is False
+        assert is_binance_session_fill_hour("0700.HK", hk_close) is False
+        assert is_binance_session_fill_hour("0700.HK", hk_after) is True
+        assert is_binance_session_fill_hour("005930.KS", kr_close) is False
         assert is_binance_session_fill_hour("005930.KS", kr_after) is True
         assert is_binance_session_fill_hour("005930.KS", kr_cash) is False
 

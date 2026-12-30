@@ -1,9 +1,10 @@
-"""Yahoo Finance 1h chart client for US/HK/KR cash-session bars.
+"""Yahoo Finance 30m chart client aggregated to clock-hour cash-session bars.
 
-Fetches ``interval=1h`` bars with ``includePrePost=true`` so US pre-market and
-after-hours prints are included. Close-to-close returns are computed only from
-adjacent Yahoo closes. Fetch failures are logged at ERROR and never raised to
-the caller, so a single tick miss cannot break the news report.
+Fetches ``interval=30m`` bars with ``includePrePost=true`` so US pre-market and
+after-hours prints are included, then aggregates them into completed clock-hour
+(HH:00) bars. Close-to-close returns are computed only from adjacent Yahoo
+clock-hour closes. Fetch failures are logged at ERROR and never raised to the
+caller, so a single tick miss cannot break the news report.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ import logging
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -21,14 +22,17 @@ import requests  # type: ignore[import-untyped]
 logger = logging.getLogger(__name__)
 
 YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
+YAHOO_CHART_INTERVAL = "30m"
 DEFAULT_TIMEOUT_SECONDS = 10.0
 DEFAULT_MAX_RETRIES = 3
 DEFAULT_LOOKBACK = timedelta(days=7)
 DEFAULT_RETRY_BACKOFF_SECONDS = 0.5
-MAX_SAME_SESSION_GAP_SECONDS = 90 * 60
+HALF_HOUR = timedelta(minutes=30)
+ONE_HOUR = timedelta(hours=1)
 HK_TIMEZONE = ZoneInfo("Asia/Hong_Kong")
 HK_LUNCH_START_HOUR = 12
 HK_AFTERNOON_START_HOUR = 13
+HK_CLOSE_HOUR = 16
 REQUEST_HEADERS = {
     "User-Agent": "crypto-news-analyzer/1.0",
     "Accept": "application/json",
@@ -37,14 +41,14 @@ REQUEST_HEADERS = {
 
 @dataclass(frozen=True)
 class YahooHourlyBar:
-    """One completed Yahoo 1h bar.
+    """One completed Yahoo clock-hour bar aggregated from 30m prints.
 
     Attributes:
         tick: Original report tick, such as ``NVDA`` or ``0700.HK``.
         symbol: Yahoo chart symbol, kept identical to the stock tick.
-        bar_start: Bar open time in UTC.
-        close_time: Bar close time in UTC. Report rows should use this instant.
-        close: Bar close price.
+        bar_start: Clock-hour open time in UTC (HH:00).
+        close_time: Clock-hour close time in UTC (HH:00). Report rows use this instant.
+        close: Last Yahoo close inside the clock hour, including session-edge prints.
     """
 
     tick: str
@@ -102,7 +106,7 @@ def fetch_yahoo_hourly_bars(
     max_retries: int = DEFAULT_MAX_RETRIES,
     session: Optional[requests.Session] = None,
 ) -> List[YahooHourlyBar]:
-    """Fetch completed Yahoo 1h bars covering ``[start - lookback, end]``.
+    """Fetch completed Yahoo clock-hour bars covering ``[start - lookback, end]``.
 
     Args:
         tick: Original report tick.
@@ -203,7 +207,7 @@ def get_yahoo_hourly_returns(
     max_retries: int = DEFAULT_MAX_RETRIES,
     session: Optional[requests.Session] = None,
 ) -> List[YahooHourlyReturn]:
-    """Fetch Yahoo 1h bars and return in-window close-to-close hourly returns.
+    """Fetch Yahoo 30m bars, aggregate to clock hours, and return hourly returns.
 
     This is the main entry point for the later report pipeline. Failures are
     logged and produce an empty list.
@@ -230,7 +234,7 @@ def get_yahoo_hourly_returns(
 
 
 class YahooHourlyClient:
-    """HTTP client for Yahoo 1h cash-session bars."""
+    """HTTP client for Yahoo 30m cash-session bars aggregated to clock hours."""
 
     def __init__(
         self,
@@ -257,7 +261,7 @@ class YahooHourlyClient:
         self.session.headers.update(REQUEST_HEADERS)
 
     def fetch_bars(self, tick: str, start: datetime, end: datetime) -> List[YahooHourlyBar]:
-        """Fetch completed Yahoo 1h bars for ``tick``.
+        """Fetch completed Yahoo clock-hour bars for ``tick``.
 
         Args:
             tick: Original report tick.
@@ -341,7 +345,7 @@ class YahooHourlyClient:
         """
         url = YAHOO_CHART_URL.format(symbol=quote(symbol, safe="."))
         params = {
-            "interval": "1h",
+            "interval": YAHOO_CHART_INTERVAL,
             "period1": str(int(start.timestamp())),
             "period2": str(int(end.timestamp())),
             "includePrePost": "true",
@@ -399,13 +403,14 @@ def parse_yahoo_chart_bars(
     symbol: str,
     window_end: Optional[datetime] = None,
 ) -> List[YahooHourlyBar]:
-    """Parse a Yahoo v8 chart payload into completed 1h bars.
+    """Parse a Yahoo v8 chart payload into completed clock-hour bars.
 
-    Live snapshot timestamps with non-zero seconds are dropped. Null closes are
-    skipped. HK lunch bars are omitted. ``close_time`` uses the next bar only
-    when that bar is still inside the same trading session; otherwise it uses
-    the session end when it falls within 90 minutes, otherwise ``bar_start + 1h``.
-    HK morning bars close no later than 12:00 HKT.
+    Yahoo is requested at ``interval=30m``. Live snapshot timestamps with
+    non-zero seconds are dropped. Null closes are skipped. HK lunch bars with
+    no close stay omitted. Remaining 30m prints are aggregated into clock hours
+    that close at HH:00. Partial session hours keep Yahoo: HK 09:30 open, KR
+    15:30 close, and the HK closing-auction print at 16:00 HKT. Incomplete
+    clock hours after ``window_end`` are omitted.
 
     Args:
         payload: Yahoo chart JSON object.
@@ -414,7 +419,7 @@ def parse_yahoo_chart_bars(
         window_end: If set, bars whose close is after this instant are omitted.
 
     Returns:
-        Completed bars sorted by start time.
+        Completed clock-hour bars sorted by start time.
     """
     result = _first_chart_result(payload)
     if result is None:
@@ -426,8 +431,8 @@ def parse_yahoo_chart_bars(
     if not timestamps or not closes:
         return []
 
-    session_periods = _extract_session_periods(result.get("meta") or {})
-    raw_points: List[Tuple[int, float]] = []
+    end_utc = _as_utc(window_end) if window_end is not None else None
+    raw_points: List[Tuple[datetime, float]] = []
     for index, raw_ts in enumerate(timestamps):
         if index >= len(closes):
             break
@@ -441,26 +446,29 @@ def parse_yahoo_chart_bars(
             continue
         if timestamp % 60 != 0:
             continue
-        if _is_hk_lunch_bar(symbol, timestamp):
+        bar_start = datetime.fromtimestamp(timestamp, tz=timezone.utc)
+        if not _thirty_minute_bar_complete(bar_start, symbol, end_utc):
             continue
-        raw_points.append((timestamp, close_price))
+        raw_points.append((bar_start, close_price))
 
     raw_points.sort(key=lambda item: item[0])
-    end_utc = _as_utc(window_end) if window_end is not None else None
-    bars: List[YahooHourlyBar] = []
-    for index, (timestamp, close_price) in enumerate(raw_points):
-        bar_start = datetime.fromtimestamp(timestamp, tz=timezone.utc)
-        next_start: Optional[datetime] = None
-        if index + 1 < len(raw_points):
-            next_start = datetime.fromtimestamp(raw_points[index + 1][0], tz=timezone.utc)
-        close_time = _resolve_close_time(bar_start, next_start, session_periods, symbol)
+    hour_closes: Dict[datetime, Tuple[datetime, float]] = {}
+    for bar_start, close_price in raw_points:
+        close_time = _clock_hour_close_for_print(bar_start, symbol)
         if end_utc is not None and close_time > end_utc:
             continue
+        previous = hour_closes.get(close_time)
+        if previous is None or bar_start >= previous[0]:
+            hour_closes[close_time] = (bar_start, close_price)
+
+    bars: List[YahooHourlyBar] = []
+    for close_time in sorted(hour_closes):
+        _, close_price = hour_closes[close_time]
         bars.append(
             YahooHourlyBar(
                 tick=tick,
                 symbol=symbol,
-                bar_start=bar_start,
+                bar_start=close_time - ONE_HOUR,
                 close_time=close_time,
                 close=close_price,
             )
@@ -559,110 +567,50 @@ def _first_quote(result: Dict[str, Any]) -> Dict[str, Any]:
     return quote
 
 
-def _extract_session_periods(meta: Dict[str, Any]) -> List[Tuple[int, int]]:
-    periods: List[Tuple[int, int]] = []
-    trading_periods = meta.get("tradingPeriods")
-    periods.extend(_flatten_trading_periods(trading_periods))
-    current = meta.get("currentTradingPeriod")
-    periods.extend(_flatten_trading_periods(current))
-    unique = sorted(set(periods))
-    return unique
-
-
-def _flatten_trading_periods(node: Any) -> List[Tuple[int, int]]:
-    periods: List[Tuple[int, int]] = []
-    if isinstance(node, dict):
-        if "start" in node and "end" in node:
-            parsed = _parse_period(node)
-            if parsed is not None:
-                periods.append(parsed)
-            return periods
-        for value in node.values():
-            periods.extend(_flatten_trading_periods(value))
-        return periods
-    if isinstance(node, list):
-        for item in node:
-            periods.extend(_flatten_trading_periods(item))
-    return periods
-
-
-def _parse_period(node: Dict[str, Any]) -> Optional[Tuple[int, int]]:
-    try:
-        start = int(node["start"])
-        end = int(node["end"])
-    except (KeyError, TypeError, ValueError):
-        return None
-    if end <= start:
-        return None
-    return start, end
-
-
-def _resolve_close_time(
-    bar_start: datetime,
-    next_start: Optional[datetime],
-    session_periods: Iterable[Tuple[int, int]],
-    symbol: str,
-) -> datetime:
-    start_ts = int(bar_start.timestamp())
-    session_end = _session_end_for_bar(start_ts, session_periods)
-    close_time: datetime
-    if next_start is not None:
-        next_ts = int(next_start.timestamp())
-        gap = next_ts - start_ts
-        next_in_session = session_end is None or next_ts < session_end
-        if 0 < gap <= MAX_SAME_SESSION_GAP_SECONDS and next_in_session:
-            close_time = next_start
-        elif (
-            session_end is not None
-            and start_ts < session_end <= start_ts + MAX_SAME_SESSION_GAP_SECONDS
-        ):
-            close_time = datetime.fromtimestamp(session_end, tz=timezone.utc)
-        else:
-            close_time = bar_start + timedelta(hours=1)
-    elif (
-        session_end is not None
-        and start_ts < session_end <= start_ts + MAX_SAME_SESSION_GAP_SECONDS
-    ):
-        close_time = datetime.fromtimestamp(session_end, tz=timezone.utc)
-    else:
-        close_time = bar_start + timedelta(hours=1)
-    return _cap_hk_morning_close(symbol, bar_start, close_time)
-
-
-def _session_end_for_bar(
-    start_ts: int,
-    session_periods: Iterable[Tuple[int, int]],
-) -> Optional[int]:
-    matching_ends = [end for start, end in session_periods if start <= start_ts < end]
-    if not matching_ends:
-        return None
-    return min(matching_ends)
-
-
 def _is_hk_symbol(symbol: str) -> bool:
     return symbol.upper().endswith(".HK")
 
 
-def _is_hk_lunch_bar(symbol: str, timestamp: int) -> bool:
+def _is_hk_session_end_print(symbol: str, bar_start: datetime) -> bool:
+    """Return True for HK closing-auction or half-day close snapshots."""
     if not _is_hk_symbol(symbol):
         return False
-    local = datetime.fromtimestamp(timestamp, tz=HK_TIMEZONE)
+    local = bar_start.astimezone(HK_TIMEZONE)
+    if local.hour == HK_CLOSE_HOUR and local.minute == 0:
+        return True
     return HK_LUNCH_START_HOUR <= local.hour < HK_AFTERNOON_START_HOUR
 
 
-def _cap_hk_morning_close(symbol: str, bar_start: datetime, close_time: datetime) -> datetime:
-    if not _is_hk_symbol(symbol):
-        return close_time
-    local_start = bar_start.astimezone(HK_TIMEZONE)
-    if local_start.hour >= HK_LUNCH_START_HOUR:
-        return close_time
-    noon = local_start.replace(
-        hour=HK_LUNCH_START_HOUR,
-        minute=0,
-        second=0,
-        microsecond=0,
-    )
-    noon_utc = noon.astimezone(timezone.utc)
-    if bar_start < noon_utc < close_time:
-        return noon_utc
-    return close_time
+def _thirty_minute_bar_complete(
+    bar_start: datetime,
+    symbol: str,
+    window_end: Optional[datetime],
+) -> bool:
+    if window_end is None:
+        return True
+    if _is_hk_session_end_print(symbol, bar_start):
+        return bar_start <= window_end
+    return bar_start + HALF_HOUR <= window_end
+
+
+def _clock_hour_close_for_print(bar_start: datetime, symbol: str) -> datetime:
+    """Map a 30m print onto the clock hour whose HH:00 row should carry it."""
+    if _is_hk_symbol(symbol):
+        local = bar_start.astimezone(HK_TIMEZONE)
+        if local.hour == HK_CLOSE_HOUR:
+            close_local = local.replace(hour=HK_CLOSE_HOUR, minute=0, second=0, microsecond=0)
+            return close_local.astimezone(timezone.utc)
+        if HK_LUNCH_START_HOUR <= local.hour < HK_AFTERNOON_START_HOUR:
+            noon = local.replace(
+                hour=HK_LUNCH_START_HOUR,
+                minute=0,
+                second=0,
+                microsecond=0,
+            )
+            return noon.astimezone(timezone.utc)
+
+    close_instant = bar_start + HALF_HOUR
+    if close_instant.minute == 0 and close_instant.second == 0 and close_instant.microsecond == 0:
+        return close_instant
+    hour_start = close_instant.replace(minute=0, second=0, microsecond=0)
+    return hour_start + ONE_HOUR

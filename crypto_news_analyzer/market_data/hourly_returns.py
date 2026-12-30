@@ -7,7 +7,9 @@ Binance outside it, including lunch, after close, and weekends.
 
 Each venue computes close-to-close returns inside its own series. Stitching
 only selects those already-computed returns and never divides a Binance close
-by a Yahoo close, or the reverse.
+by a Yahoo close, or the reverse. Yahoo cash-session returns are aggregated
+from 30-minute bars onto clock-hour closes so every tick shares the same
+HH:00 rows as Binance.
 """
 
 from __future__ import annotations
@@ -219,7 +221,8 @@ def stitch_stock_hourly_returns(
     yahoo_cash = [
         item
         for item in yahoo_returns
-        if not is_binance_session_fill_hour(tick, item.close_time, session_contract)
+        if _is_clock_hour_close(item.close_time)
+        and not is_binance_session_fill_hour(tick, item.close_time, session_contract)
     ]
     fill_returns = list(binance_fill_returns)
     if not fill_returns:
@@ -233,6 +236,8 @@ def stitch_stock_hourly_returns(
     seen_closes = set()
     for yahoo_item in yahoo_cash:
         close_time = _as_utc(yahoo_item.close_time)
+        if not _is_clock_hour_close(close_time):
+            continue
         points.append(
             HourlyTickReturn(close_time=close_time, tick=tick, return_pct=yahoo_item.return_pct)
         )
@@ -241,7 +246,7 @@ def stitch_stock_hourly_returns(
     yahoo_closes = [_as_utc(yahoo_item.close_time) for yahoo_item in yahoo_cash]
     for fill_item in fill_returns:
         close_time = _as_utc(fill_item.close_time)
-        if close_time in seen_closes:
+        if close_time in seen_closes or not _is_clock_hour_close(close_time):
             continue
         points.append(
             HourlyTickReturn(close_time=close_time, tick=tick, return_pct=fill_item.pct_change)
@@ -250,7 +255,7 @@ def stitch_stock_hourly_returns(
 
     for binance_item in binance_returns:
         close_time = _as_utc(binance_item.close_time)
-        if close_time in seen_closes:
+        if close_time in seen_closes or not _is_clock_hour_close(close_time):
             continue
         if is_binance_session_fill_hour(tick, close_time, session_contract):
             continue
@@ -285,6 +290,7 @@ def _fetch_tick_points(
                 return_pct=item.pct_change,
             )
             for item in binance_returns
+            if _is_clock_hour_close(item.close_time)
         ]
 
     yahoo_returns = list(yahoo_fn(tick, start, end) or [])
@@ -340,6 +346,11 @@ def _as_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc)
+
+
+def _is_clock_hour_close(value: datetime) -> bool:
+    close_time = _as_utc(value)
+    return close_time.minute == 0 and close_time.second == 0 and close_time.microsecond == 0
 
 
 def _yahoo_covers_hour(binance_close: datetime, yahoo_closes: Sequence[datetime]) -> bool:

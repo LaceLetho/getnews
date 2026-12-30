@@ -1,4 +1,4 @@
-"""Market data clients for hourly cash-session and perpetual bars."""
+"""Market data clients for clock-hour cash-session and perpetual bars."""
 
 from .binance_perp_hourly import (
     BinanceContract,

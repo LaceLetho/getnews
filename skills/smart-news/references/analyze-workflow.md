@@ -220,12 +220,12 @@ News items are listed from earliest to latest. After analysis filtering, unique 
 12月30日13:02|*某条消息标题*
 正文
 12月30日13:02|example
-12月30日13:30|0700.HK+0.15%
-12月30日14:00|BTC-0.11%|ETH+0.05%|NVDA-1.05%
+12月30日14:00|BTC-0.11%|ETH+0.05%|NVDA-1.05%|0700.HK+0.15%
 ```
 
 Hourly-line rules:
 
+- Hourly returns close on the clock hour (`HH:00`) so every tick shares the same rows
 - Ticks that share a close time are written on one line, in the collected tick order
 - A tick with no return at that hour is omitted
 - At the same timestamp, the hourly line is written before the news item

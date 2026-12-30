@@ -197,7 +197,10 @@ def is_binance_session_fill_hour(
 
     Crypto uses Binance for every hour. US stocks use Binance overnight
     (20:00-04:00 ET) and on weekends. HK and KR stocks use Binance outside
-    the cash session, including lunch, after close, and weekends.
+    the cash session, including lunch, after close, and weekends. Close
+    times are clock hours: HK cash rows run 10:00-12:00 and 14:00-16:00
+    HKT, and KR cash rows run 10:00-16:00 KST so the 15:30 close stays on
+    the 16:00 row.
 
     Args:
         tick: Original news tick.
@@ -230,7 +233,7 @@ def is_binance_session_fill_hour(
         if local.weekday() >= 5:
             return True
         minutes = local.hour * 60 + local.minute
-        cash = 9 * 60 < minutes <= 15 * 60 + 30
+        cash = 9 * 60 < minutes <= 16 * 60
         return not cash
     return True
 

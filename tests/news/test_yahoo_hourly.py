@@ -1,4 +1,4 @@
-"""Yahoo 1h chart client unit tests."""
+"""Yahoo 30m chart client aggregated to clock-hour unit tests."""
 
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence
@@ -70,102 +70,167 @@ class TestToYahooSymbol:
 
 
 class TestParseYahooChartBars:
-    def test_parses_us_pre_regular_and_post_bars(self) -> None:
-        # 2026-12-29 America/New_York EST: pre 09:00, regular 14:30, post 21:00 UTC
+    def test_aggregates_us_30m_bars_onto_clock_hours(self) -> None:
+        # 2026-12-29 America/New_York EST: 09:00 pre, 09:30 regular, 16:00 post
         timestamps = [
             _ts(2026, 12, 29, 14, 0),  # 09:00 ET pre
             _ts(2026, 12, 29, 14, 30),  # 09:30 ET regular
+            _ts(2026, 12, 29, 15, 0),  # 10:00 ET
+            _ts(2026, 12, 29, 15, 30),  # 10:30 ET
             _ts(2026, 12, 29, 20, 30),  # 15:30 ET regular
             _ts(2026, 12, 29, 21, 0),  # 16:00 ET post
-            _ts(2026, 12, 30, 0, 0),  # 19:00 ET post
+            _ts(2026, 12, 30, 0, 30),  # 19:30 ET post
             _ts(2026, 12, 30, 0, 59, 59),  # live snapshot, dropped
         ]
-        closes = [141.84, 142.16, 140.10, 140.17, 139.84, 139.84]
-        payload = _chart_payload(
-            timestamps,
-            closes,
-            trading_periods={
-                "pre": [[{"start": _ts(2026, 12, 29, 9, 0), "end": _ts(2026, 12, 29, 14, 30)}]],
-                "regular": [
-                    [{"start": _ts(2026, 12, 29, 14, 30), "end": _ts(2026, 12, 29, 21, 0)}]
-                ],
-                "post": [[{"start": _ts(2026, 12, 29, 21, 0), "end": _ts(2026, 12, 30, 1, 0)}]],
-            },
+        closes = [141.84, 141.56, 142.16, 141.26, 140.10, 139.90, 139.84, 139.84]
+        payload = _chart_payload(timestamps, closes)
+
+        bars = parse_yahoo_chart_bars(
+            payload,
+            tick="NVDA",
+            symbol="NVDA",
+            window_end=datetime(2026, 12, 30, 1, 0, tzinfo=UTC),
         )
 
-        bars = parse_yahoo_chart_bars(payload, tick="NVDA", symbol="NVDA")
-
-        assert [bar.bar_start.hour for bar in bars] == [14, 14, 20, 21, 0]
-        assert bars[0].close_time == datetime(2026, 12, 29, 14, 30, tzinfo=UTC)
-        assert bars[1].close_time == datetime(2026, 12, 29, 15, 30, tzinfo=UTC)
-        assert bars[2].close_time == datetime(2026, 12, 29, 21, 0, tzinfo=UTC)
-        assert bars[3].close_time == datetime(2026, 12, 29, 22, 0, tzinfo=UTC)
-        assert bars[4].close_time == datetime(2026, 12, 30, 1, 0, tzinfo=UTC)
+        assert [bar.close_time for bar in bars] == [
+            datetime(2026, 12, 29, 15, 0, tzinfo=UTC),
+            datetime(2026, 12, 29, 16, 0, tzinfo=UTC),
+            datetime(2026, 12, 29, 21, 0, tzinfo=UTC),
+            datetime(2026, 12, 29, 22, 0, tzinfo=UTC),
+            datetime(2026, 12, 30, 1, 0, tzinfo=UTC),
+        ]
+        # 09:00-10:00 ET mixes the last pre-market half hour with the open.
+        assert bars[0].close == 141.56
+        assert bars[1].close == 141.26
+        assert bars[2].close == 140.10
+        assert bars[3].close == 139.90
         assert bars[4].close == 139.84
+        assert all(bar.close_time.minute == 0 for bar in bars)
 
-    def test_parses_hk_and_kr_cash_session_bars(self) -> None:
-        hk_payload = _chart_payload(
-            [
-                _ts(2026, 12, 29, 1, 30),
-                _ts(2026, 12, 29, 2, 30),
-                _ts(2026, 12, 29, 7, 30),
-            ],
-            [350.6, 351.6, 348.2],
-            trading_periods=[
-                [{"start": _ts(2026, 12, 29, 1, 30), "end": _ts(2026, 12, 29, 8, 10)}]
-            ],
-        )
-        kr_payload = _chart_payload(
-            [
-                _ts(2026, 12, 29, 0, 0),
-                _ts(2026, 12, 29, 1, 0),
-                _ts(2026, 12, 29, 5, 0),
-            ],
-            [179900.0, 180500.0, 180400.0],
-            trading_periods=[[{"start": _ts(2026, 12, 29, 0, 0), "end": _ts(2026, 12, 29, 6, 30)}]],
-        )
-
-        hk_bars = parse_yahoo_chart_bars(hk_payload, tick="0700.HK", symbol="0700.HK")
-        kr_bars = parse_yahoo_chart_bars(kr_payload, tick="005930.KS", symbol="005930.KS")
-
-        assert hk_bars[-1].close_time == datetime(2026, 12, 29, 8, 10, tzinfo=UTC)
-        assert kr_bars[-1].close_time == datetime(2026, 12, 29, 6, 30, tzinfo=UTC)
-        assert hk_bars[0].symbol == "0700.HK"
-        assert kr_bars[0].symbol == "005930.KS"
-
-    def test_hk_lunch_does_not_extend_morning_bar_close(self) -> None:
+    def test_hk_open_lunch_and_closing_auction_map_to_clock_hours(self) -> None:
         payload = _chart_payload(
             [
+                _ts(2026, 12, 29, 1, 30),  # 09:30 HKT open
+                _ts(2026, 12, 29, 2, 0),  # 10:00 HKT
+                _ts(2026, 12, 29, 2, 30),  # 10:30 HKT
+                _ts(2026, 12, 29, 3, 0),  # 11:00 HKT
                 _ts(2026, 12, 29, 3, 30),  # 11:30 HKT
-                _ts(2026, 12, 29, 4, 30),  # 12:30 HKT lunch
+                _ts(2026, 12, 29, 4, 0),  # 12:00 HKT lunch, null
+                _ts(2026, 12, 29, 4, 30),  # 12:30 HKT lunch, null
                 _ts(2026, 12, 29, 5, 0),  # 13:00 HKT
                 _ts(2026, 12, 29, 5, 30),  # 13:30 HKT
+                _ts(2026, 12, 29, 7, 0),  # 15:00 HKT
+                _ts(2026, 12, 29, 7, 30),  # 15:30 HKT
+                _ts(2026, 12, 29, 8, 0),  # 16:00 HKT closing auction
             ],
-            [351.2, 351.0, 350.8, 350.4],
-            trading_periods=[
-                [{"start": _ts(2026, 12, 29, 1, 30), "end": _ts(2026, 12, 29, 8, 10)}]
-            ],
+            [350.6, 351.6, 351.4, 351.5, 351.2, None, None, 350.8, 350.4, 348.8, 348.2, 348.4],
         )
 
-        bars = parse_yahoo_chart_bars(payload, tick="0700.HK", symbol="0700.HK")
+        bars = parse_yahoo_chart_bars(
+            payload,
+            tick="0700.HK",
+            symbol="0700.HK",
+            window_end=datetime(2026, 12, 29, 8, 10, tzinfo=UTC),
+        )
 
-        assert [bar.bar_start for bar in bars] == [
-            datetime(2026, 12, 29, 3, 30, tzinfo=UTC),
-            datetime(2026, 12, 29, 5, 0, tzinfo=UTC),
-            datetime(2026, 12, 29, 5, 30, tzinfo=UTC),
+        assert [bar.close_time for bar in bars] == [
+            datetime(2026, 12, 29, 2, 0, tzinfo=UTC),  # 10:00 HKT
+            datetime(2026, 12, 29, 3, 0, tzinfo=UTC),  # 11:00 HKT
+            datetime(2026, 12, 29, 4, 0, tzinfo=UTC),  # 12:00 HKT
+            datetime(2026, 12, 29, 6, 0, tzinfo=UTC),  # 14:00 HKT
+            datetime(2026, 12, 29, 8, 0, tzinfo=UTC),  # 16:00 HKT
         ]
-        assert bars[0].close_time == datetime(2026, 12, 29, 4, 0, tzinfo=UTC)
-        assert bars[1].close_time == datetime(2026, 12, 29, 5, 30, tzinfo=UTC)
+        assert bars[0].close == 350.6
+        assert bars[1].close == 351.4
+        assert bars[2].close == 351.2
+        assert bars[3].close == 350.4
+        assert bars[4].close == 348.4
+
+    def test_hk_half_day_close_print_folds_into_noon(self) -> None:
+        payload = _chart_payload(
+            [
+                _ts(2026, 12, 24, 3, 30),  # 11:30 HKT
+                _ts(2026, 12, 24, 4, 6),  # 12:06 HKT half-day close
+            ],
+            [358.8, 359.0],
+        )
+
+        bars = parse_yahoo_chart_bars(
+            payload,
+            tick="0700.HK",
+            symbol="0700.HK",
+            window_end=datetime(2026, 12, 24, 4, 10, tzinfo=UTC),
+        )
+
+        assert len(bars) == 1
+        assert bars[0].close_time == datetime(2026, 12, 24, 4, 0, tzinfo=UTC)
+        assert bars[0].close == 359.0
+
+    def test_kr_1530_close_lands_on_1600_kst_row(self) -> None:
+        payload = _chart_payload(
+            [
+                _ts(2026, 12, 30, 0, 0),  # 09:00 KST
+                _ts(2026, 12, 30, 0, 30),  # 09:30 KST
+                _ts(2026, 12, 30, 5, 0),  # 14:00 KST
+                _ts(2026, 12, 30, 5, 30),  # 14:30 KST
+                _ts(2026, 12, 30, 6, 0),  # 15:00 KST, covers 15:00-15:30
+            ],
+            [175650.0, 177300.0, 175800.0, 175800.0, 176100.0],
+        )
+
+        bars = parse_yahoo_chart_bars(
+            payload,
+            tick="005930.KS",
+            symbol="005930.KS",
+            window_end=datetime(2026, 12, 30, 7, 0, tzinfo=UTC),
+        )
+
+        assert [bar.close_time for bar in bars] == [
+            datetime(2026, 12, 30, 1, 0, tzinfo=UTC),  # 10:00 KST
+            datetime(2026, 12, 30, 6, 0, tzinfo=UTC),  # 15:00 KST
+            datetime(2026, 12, 30, 7, 0, tzinfo=UTC),  # 16:00 KST
+        ]
+        assert bars[0].close == 177300.0
+        assert bars[-1].close == 176100.0
+
+    def test_incomplete_clock_hour_is_omitted(self) -> None:
+        payload = _chart_payload(
+            [
+                _ts(2026, 12, 29, 14, 0),
+                _ts(2026, 12, 29, 14, 30),
+                _ts(2026, 12, 29, 15, 0),
+            ],
+            [141.84, 141.56, 142.16],
+        )
+
+        bars = parse_yahoo_chart_bars(
+            payload,
+            tick="NVDA",
+            symbol="NVDA",
+            window_end=datetime(2026, 12, 29, 15, 20, tzinfo=UTC),
+        )
+
+        assert [bar.close_time for bar in bars] == [datetime(2026, 12, 29, 15, 0, tzinfo=UTC)]
+        assert bars[0].close == 141.56
 
     def test_skips_null_closes(self) -> None:
         payload = _chart_payload(
-            [_ts(2026, 12, 29, 1, 30), _ts(2026, 12, 29, 2, 30), _ts(2026, 12, 29, 3, 30)],
+            [_ts(2026, 12, 29, 1, 30), _ts(2026, 12, 29, 2, 0), _ts(2026, 12, 29, 2, 30)],
             [350.6, None, 351.2],
         )
 
-        bars = parse_yahoo_chart_bars(payload, tick="0700.HK", symbol="0700.HK")
+        bars = parse_yahoo_chart_bars(
+            payload,
+            tick="0700.HK",
+            symbol="0700.HK",
+            window_end=datetime(2026, 12, 29, 3, 0, tzinfo=UTC),
+        )
 
         assert [bar.close for bar in bars] == [350.6, 351.2]
+        assert [bar.close_time for bar in bars] == [
+            datetime(2026, 12, 29, 2, 0, tzinfo=UTC),
+            datetime(2026, 12, 29, 3, 0, tzinfo=UTC),
+        ]
 
 
 class TestWindowClipping:
@@ -175,21 +240,21 @@ class TestWindowClipping:
                 tick="NVDA",
                 symbol="NVDA",
                 bar_start=datetime(2026, 12, 29, 14, 0, tzinfo=UTC),
-                close_time=datetime(2026, 12, 29, 14, 30, tzinfo=UTC),
+                close_time=datetime(2026, 12, 29, 15, 0, tzinfo=UTC),
                 close=141.84,
             ),
             YahooHourlyBar(
                 tick="NVDA",
                 symbol="NVDA",
-                bar_start=datetime(2026, 12, 29, 14, 30, tzinfo=UTC),
-                close_time=datetime(2026, 12, 29, 15, 30, tzinfo=UTC),
+                bar_start=datetime(2026, 12, 29, 15, 0, tzinfo=UTC),
+                close_time=datetime(2026, 12, 29, 16, 0, tzinfo=UTC),
                 close=142.16,
             ),
             YahooHourlyBar(
                 tick="NVDA",
                 symbol="NVDA",
-                bar_start=datetime(2026, 12, 29, 15, 30, tzinfo=UTC),
-                close_time=datetime(2026, 12, 29, 16, 30, tzinfo=UTC),
+                bar_start=datetime(2026, 12, 29, 16, 0, tzinfo=UTC),
+                close_time=datetime(2026, 12, 29, 17, 0, tzinfo=UTC),
                 close=141.07,
             ),
         ]
@@ -200,7 +265,7 @@ class TestWindowClipping:
             datetime(2026, 12, 29, 16, 0, tzinfo=UTC),
         )
 
-        assert [bar.close for bar in clipped] == [142.16]
+        assert [bar.close for bar in clipped] == [141.84, 142.16]
 
 
 class TestYahooHourlyReturns:
@@ -278,8 +343,8 @@ class TestYahooHourlyClient:
         session.headers = {}
         session.get.return_value = _response(
             payload=_chart_payload(
-                [_ts(2026, 12, 29, 14, 0), _ts(2026, 12, 29, 15, 0)],
-                [100.0, 101.0],
+                [_ts(2026, 12, 29, 14, 0), _ts(2026, 12, 29, 14, 30), _ts(2026, 12, 29, 15, 0)],
+                [100.0, 100.5, 101.0],
             )
         )
         client = YahooHourlyClient(timeout=7.5, max_retries=1, session=session)
@@ -295,7 +360,7 @@ class TestYahooHourlyClient:
         args, kwargs = session.get.call_args
         assert args[0] == "https://query1.finance.yahoo.com/v8/finance/chart/NVDA"
         assert kwargs["timeout"] == 7.5
-        assert kwargs["params"]["interval"] == "1h"
+        assert kwargs["params"]["interval"] == "30m"
         assert kwargs["params"]["includePrePost"] == "true"
         assert "period1" in kwargs["params"]
         assert "period2" in kwargs["params"]
@@ -364,8 +429,12 @@ class TestYahooHourlyClient:
             _response(status_code=503),
             _response(
                 payload=_chart_payload(
-                    [_ts(2026, 12, 29, 14, 0), _ts(2026, 12, 29, 15, 0)],
-                    [100.0, 102.0],
+                    [
+                        _ts(2026, 12, 29, 13, 30),
+                        _ts(2026, 12, 29, 14, 0),
+                        _ts(2026, 12, 29, 14, 30),
+                    ],
+                    [100.0, 101.0, 102.0],
                 )
             ),
         ]
@@ -385,6 +454,7 @@ class TestYahooHourlyClient:
         assert session.get.call_count == 2
         mock_sleep.assert_not_called()
         assert len(returns) == 1
+        assert returns[0].close_time == datetime(2026, 12, 29, 15, 0, tzinfo=UTC)
         assert returns[0].return_pct == pytest.approx(2.0)
 
     def test_lookback_period1_is_before_window_start(self) -> None:
