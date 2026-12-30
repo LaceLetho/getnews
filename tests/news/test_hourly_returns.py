@@ -15,6 +15,7 @@ from crypto_news_analyzer.market_data.binance_perp_hourly import (
 from crypto_news_analyzer.market_data.hourly_returns import (
     collect_unique_ticks,
     fetch_hourly_return_series,
+    resolve_tick_market,
     stitch_stock_hourly_returns,
 )
 from crypto_news_analyzer.market_data.yahoo_hourly import YahooHourlyReturn
@@ -326,6 +327,45 @@ class TestHourlyReturnRouting:
         assert [point.tick for point in series.points] == ["BTC"]
         assert "tick=HYPE" in caplog.text
         assert "invalid symbol" in caplog.text
+
+    def test_nvda_reaches_yahoo_when_exchange_info_unavailable(self) -> None:
+        cash_close = datetime(2026, 12, 30, 15, 30, tzinfo=UTC)  # 10:30 ET
+        start = datetime(2026, 12, 30, 14, 0, tzinfo=UTC)
+        end = datetime(2026, 12, 30, 16, 0, tzinfo=UTC)
+        client = Mock()
+        client.load_exchange_info.return_value = {}
+        client.resolve_symbol.return_value = "NVDAUSDT"
+        client.exchange_info_available.return_value = False
+        yahoo = Mock(return_value=[_yahoo_return("NVDA", cash_close, 101.0, 100.0)])
+        binance = Mock(
+            return_value=[
+                _binance_return("NVDA", "NVDAUSDT", cash_close.replace(minute=0), 201.0, 200.0),
+            ]
+        )
+
+        assert resolve_tick_market("NVDA", client) == "us"
+
+        series = fetch_hourly_return_series(
+            ["NVDA"],
+            start,
+            end,
+            yahoo_returns_fn=yahoo,
+            binance_returns_fn=binance,
+            binance_client=client,
+        )
+
+        yahoo.assert_called_once()
+        pcts = _pct_by_close(series, "NVDA")
+        assert pcts[cash_close] == pytest.approx(1.0)
+        assert cash_close.replace(minute=0) not in pcts
+
+    def test_listed_crypto_stays_crypto_when_exchange_info_loaded(self) -> None:
+        client = Mock()
+        client.load_exchange_info.return_value = {"BTCUSDT": BTC_CONTRACT}
+        client.resolve_symbol.return_value = "BTCUSDT"
+        client.exchange_info_available.return_value = True
+
+        assert resolve_tick_market("BTC", client) == "crypto"
 
 
 class TestNoCrossVenueDivision:

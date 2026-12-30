@@ -511,6 +511,7 @@ class BinancePerpHourlyClient:
 
         Returns:
             Filtered contract index. Empty if the request fails.
+            Failures are not cached, so a later call can retry.
         """
         if self._contracts is not None and not force:
             return self._contracts
@@ -528,8 +529,11 @@ class BinancePerpHourlyClient:
                 "exchangeInfo",
                 str(exc),
             )
-            self._contracts = {}
-            return self._contracts
+            return {}
+
+    def exchange_info_available(self) -> bool:
+        """Return True after a successful exchangeInfo load."""
+        return self._contracts is not None
 
     def candidate_symbols(self, tick: str) -> List[str]:
         """Return candidate contracts for ``tick`` using cached exchangeInfo."""
