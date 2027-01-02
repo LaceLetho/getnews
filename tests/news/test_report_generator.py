@@ -218,7 +218,7 @@ class TestReportGenerator:
         # 验证包含所有必需字段
         # 时间格式已简化为 MM-DD HH:MM（移除年份）
         assert "01-01 12:00" in formatted
-        assert "85" in formatted
+        assert " | 85 | " not in formatted
         assert "巨鲸" in formatted
 
         # 验证包含超链接
@@ -309,7 +309,7 @@ class TestReportGenerator:
         assert "](" not in document
         assert "85" not in document
         assert "https://example.com/news/1" in chat_report
-        assert "85" in chat_report
+        assert " | 85 | " not in chat_report
 
     def test_generate_document_report_omits_category_titles(
         self,
@@ -740,30 +740,20 @@ class TestReportGenerator:
         assert "https://example.com/news/123)" in formatted
 
     def test_surprise_score_display(self, report_generator):
-        """测试超出预期分数的显示"""
-        # 测试不同的评分
-        test_cases = [
-            (20, "⭐"),  # 低分：1颗星
-            (50, "⭐⭐"),  # 中分：2-3颗星
-            (80, "⭐⭐⭐⭐"),  # 高分：4颗星
-            (100, "⭐⭐⭐⭐⭐"),  # 满分：5颗星
-        ]
+        """聊天报告不再展示历史评分字段。"""
+        item = StructuredAnalysisResult(
+            time="2024-01-01 12:00",
+            category="测试",
+            surprise_score=80,
+            title="测试",
+            body="测试",
+            source="https://example.com/1",
+        )
 
-        for score, expected_stars in test_cases:
-            item = StructuredAnalysisResult(
-                time="2024-01-01 12:00",
-                category="测试",
-                surprise_score=score,
-                title="测试",
-                body="测试",
-                source="https://example.com/1",
-            )
+        formatted = report_generator.format_message_item(item, 1)
 
-            formatted = report_generator.format_message_item(item, 1)
-
-            # 验证包含评分
-            assert str(score) in formatted
-            # 注意：当前实现不包含星星emoji，只显示数字评分
+        assert " | 80 | " not in formatted
+        assert "测试" in formatted
 
 
 class TestAnalyzedData:

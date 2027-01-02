@@ -407,7 +407,6 @@ class ReportGenerator:
             formatted = self.formatter.format_message_item(
                 time=item.time,
                 category=item.category,
-                surprise_score=item.surprise_score,
                 title=item.title,
                 body=item.body,
                 source_url=item.source,

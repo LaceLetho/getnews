@@ -15,7 +15,7 @@ import logging
 import os
 import re
 from dataclasses import replace
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,7 +27,7 @@ from ..config.llm_registry import (
     resolve_model_runtime,
 )
 from ..models import ContentItem
-from ..prompt_documents import load_prompt_text
+from ..prompt_documents import load_effective_analysis_prompt, load_prompt_text
 from ..utils.conversation_cache import ConversationIdManager
 from ..utils.llm_request_log import build_logged_openai_client
 from .market_snapshot_service import MarketSnapshotService, MarketSnapshot
@@ -281,6 +281,9 @@ class LLMAnalyzer:
         items: List[ContentItem],
         use_cached_snapshot: bool = True,
         historical_titles: Optional[List[str]] = None,
+        news_watchlist: Optional[Sequence[Any]] = None,
+        market_alerts: Optional[str] = None,
+        watchlist_version: Optional[int] = None,
     ) -> List[StructuredAnalysisResult]:
         """
         批量分析内容（四步流程）
@@ -289,6 +292,9 @@ class LLMAnalyzer:
             items: 内容项列表
             use_cached_snapshot: 是否使用缓存的市场快照
             historical_titles: 调用方传入的历史标题，用作去重上下文
+            news_watchlist: 本任务冻结的新闻观察名单
+            market_alerts: 本任务计算出的行情异动文本
+            watchlist_version: 本任务使用的名单版本
 
         Returns:
             结构化分析结果列表
@@ -298,6 +304,7 @@ class LLMAnalyzer:
             return []
 
         items = sort_content_items_oldest_first(items)
+        self._cached_system_prompt = None
 
         try:
             market_snapshot: Optional[MarketSnapshot] = None
@@ -309,9 +316,16 @@ class LLMAnalyzer:
 
             system_prompt = self._build_static_system_prompt()
             self.logger.info(f"静态系统提示词长度: {len(system_prompt)} 字符")
+            if watchlist_version is not None:
+                self.logger.info("本任务使用观察名单版本 %s", watchlist_version)
 
             results = self._analyze_batch_with_structured_output(
-                items, system_prompt, market_snapshot, historical_titles
+                items,
+                system_prompt,
+                market_snapshot,
+                historical_titles,
+                news_watchlist=news_watchlist,
+                market_alerts=market_alerts,
             )
 
             self.logger.info(f"批量分析完成，返回 {len(results)} 条结果")
@@ -398,17 +412,9 @@ class LLMAnalyzer:
         Returns:
             静态系统提示词
         """
-        # 如果有缓存，直接返回
-        if self._cached_system_prompt:
-            self.logger.debug("使用缓存的静态系统提示词")
-            return self._cached_system_prompt
-
-        # 读取分析提示词模板（不包含占位符）
+        # 每个任务重新加载有效模板，避免跨任务沿用旧名单或旧评分契约。
         analysis_template = self._load_analysis_prompt_template()
-
-        # 缓存静态系统提示词
         self._cached_system_prompt = analysis_template
-
         return analysis_template
 
     def _format_historical_titles(self, titles: List[str]) -> str:
@@ -462,6 +468,8 @@ class LLMAnalyzer:
         system_prompt: str,
         market_snapshot: Optional[MarketSnapshot],
         historical_titles: Optional[List[str]] = None,
+        news_watchlist: Optional[Sequence[Any]] = None,
+        market_alerts: Optional[str] = None,
     ) -> List[StructuredAnalysisResult]:
         """
         第三步和第四步：使用结构化输出进行批量分析
@@ -471,6 +479,8 @@ class LLMAnalyzer:
             system_prompt: 静态系统提示词
             market_snapshot: 市场快照对象
             historical_titles: 调用方传入的历史标题，并在批次之间滚动累积
+            news_watchlist: 本任务冻结的新闻观察名单
+            market_alerts: 本任务计算出的行情异动文本
 
         Returns:
             结构化分析结果列表
@@ -491,6 +501,8 @@ class LLMAnalyzer:
                 pending,
                 market_snapshot,
                 rolling_historical_titles,
+                news_watchlist=news_watchlist,
+                market_alerts=market_alerts,
             )
             if not batch:
                 break
@@ -501,7 +513,11 @@ class LLMAnalyzer:
 
             try:
                 user_prompt = self._build_user_prompt_with_context(
-                    batch, market_snapshot, rolling_historical_titles
+                    batch,
+                    market_snapshot,
+                    rolling_historical_titles,
+                    news_watchlist=news_watchlist,
+                    market_alerts=market_alerts,
                 )
 
                 # 构建消息列表
@@ -623,6 +639,8 @@ class LLMAnalyzer:
                         system_prompt,
                         market_snapshot,
                         rolling_historical_titles,
+                        news_watchlist=news_watchlist,
+                        market_alerts=market_alerts,
                     )
                     all_results.extend(recovered)
                     rolling_historical_titles = self._deduplicate_titles_preserving_order(
@@ -673,6 +691,8 @@ class LLMAnalyzer:
         items: List[ContentItem],
         market_snapshot: Optional[MarketSnapshot],
         historical_titles: Optional[List[str]],
+        news_watchlist: Optional[Sequence[Any]] = None,
+        market_alerts: Optional[str] = None,
     ) -> List[ContentItem]:
         """按条数上限和模型输入上限取出下一批内容。"""
         window = list(items[: self.batch_size])
@@ -686,6 +706,8 @@ class LLMAnalyzer:
                 selected + [item],
                 market_snapshot,
                 historical_titles,
+                news_watchlist=news_watchlist,
+                market_alerts=market_alerts,
             )
             if estimate_text_tokens(prompt) <= budget:
                 selected.append(item)
@@ -698,6 +720,8 @@ class LLMAnalyzer:
                     budget,
                     market_snapshot,
                     historical_titles,
+                    news_watchlist=news_watchlist,
+                    market_alerts=market_alerts,
                 )
             )
             break
@@ -717,6 +741,8 @@ class LLMAnalyzer:
         budget: int,
         market_snapshot: Optional[MarketSnapshot],
         historical_titles: Optional[List[str]],
+        news_watchlist: Optional[Sequence[Any]] = None,
+        market_alerts: Optional[str] = None,
     ) -> ContentItem:
         """把单条正文截到用户输入预算以内。"""
         low = 1
@@ -729,6 +755,8 @@ class LLMAnalyzer:
                 [candidate],
                 market_snapshot,
                 historical_titles,
+                news_watchlist=news_watchlist,
+                market_alerts=market_alerts,
             )
             if estimate_text_tokens(prompt) <= budget:
                 best = candidate
@@ -762,6 +790,8 @@ class LLMAnalyzer:
         system_prompt: str,
         market_snapshot: Optional[MarketSnapshot],
         historical_titles: Optional[List[str]],
+        news_watchlist: Optional[Sequence[Any]] = None,
+        market_alerts: Optional[str] = None,
     ) -> List[StructuredAnalysisResult]:
         """输入超限时把当前批次拆小或截断后重试。"""
         if len(batch) > 1:
@@ -776,6 +806,8 @@ class LLMAnalyzer:
                 system_prompt,
                 market_snapshot,
                 historical_titles,
+                news_watchlist=news_watchlist,
+                market_alerts=market_alerts,
             )
             next_titles = self._deduplicate_titles_preserving_order(
                 list(historical_titles or []) + self._extract_result_titles(first)
@@ -785,6 +817,8 @@ class LLMAnalyzer:
                 system_prompt,
                 market_snapshot,
                 next_titles,
+                news_watchlist=news_watchlist,
+                market_alerts=market_alerts,
             )
             return list(first) + list(second)
 
@@ -800,6 +834,8 @@ class LLMAnalyzer:
             system_prompt,
             market_snapshot,
             historical_titles,
+            news_watchlist=news_watchlist,
+            market_alerts=market_alerts,
         )
 
     def _build_user_prompt_with_context(
@@ -807,20 +843,26 @@ class LLMAnalyzer:
         items: List[ContentItem],
         market_snapshot: Optional[MarketSnapshot],
         historical_titles: Optional[List[str]] = None,
+        news_watchlist: Optional[Sequence[Any]] = None,
+        market_alerts: Optional[str] = None,
     ) -> str:
         """
         构建包含动态上下文的用户提示词
 
         新的提示词结构：
         1. 市场快照（Current Market Context）
-        2. 历史标题（Outdated News）
-        3. 待分析的新闻内容
-        4. 当前时间（Current Time，放在末尾以保持前缀缓存）
+        2. 新闻观察名单
+        3. 行情异动（Market Alerts）
+        4. 历史标题（Outdated News）
+        5. 待分析的新闻内容
+        6. 当前时间（Current Time，放在末尾以保持前缀缓存）
 
         Args:
             items: 内容项列表
             market_snapshot: 市场快照对象
             historical_titles: 已汇报标题，用于去重
+            news_watchlist: 本任务冻结的新闻观察名单
+            market_alerts: 本任务计算出的行情异动文本
 
         Returns:
             用户提示词字符串
@@ -833,6 +875,22 @@ class LLMAnalyzer:
         if self.market_summary_enabled and market_snapshot is not None:
             prompt_parts.append("# Current Market Context")
             prompt_parts.append(market_snapshot.content)
+            prompt_parts.append("")
+
+        if news_watchlist is not None:
+            prompt_parts.append("# News Watchlist")
+            prompt_parts.append(
+                "以下名单用于重点关注，不是排除条件。名单外但有事实支持的重要进展仍应保留。"
+            )
+            prompt_parts.append(self._format_news_watchlist(news_watchlist))
+            prompt_parts.append("")
+
+        if market_alerts:
+            prompt_parts.append("# Market Alerts")
+            prompt_parts.append(
+                "以下行情异动只可提高相关消息的优先级，不得据此推断新闻与价格变动之间的因果关系。"
+            )
+            prompt_parts.append(market_alerts)
             prompt_parts.append("")
 
         prompt_parts.append("# Outdated News")
@@ -870,6 +928,28 @@ class LLMAnalyzer:
         prompt_parts.append(format_datetime(now_utc8()))
 
         return "\n".join(prompt_parts)
+
+    def _format_news_watchlist(self, news_watchlist: Sequence[Any]) -> str:
+        """Format the frozen news watchlist for one analysis task."""
+        lines: List[str] = []
+        for item in news_watchlist:
+            name = str(getattr(item, "name", "") or "").strip()
+            symbol = str(getattr(item, "symbol", "") or "").strip()
+            aliases = getattr(item, "aliases", ()) or ()
+            alias_text = "、".join(str(alias).strip() for alias in aliases if str(alias).strip())
+            label = name or symbol
+            if not label:
+                continue
+            details = []
+            if symbol and symbol != label:
+                details.append(symbol)
+            if alias_text:
+                details.append(alias_text)
+            if details:
+                lines.append(f"- {label}（{'；'.join(details)}）")
+            else:
+                lines.append(f"- {label}")
+        return "\n".join(lines) if lines else "无"
 
     def _format_user_prompt_for_logging(self, user_prompt: str) -> str:
         """
@@ -1037,7 +1117,7 @@ class LLMAnalyzer:
     def _load_analysis_prompt_template(self) -> str:
         """加载分析提示词模板"""
         try:
-            content = load_prompt_text(self.analysis_prompt_path).strip()
+            content = load_effective_analysis_prompt(self.analysis_prompt_path).strip()
             if not content:
                 raise FileNotFoundError(f"分析提示词文件不存在: {self.analysis_prompt_path}")
             return content
@@ -1067,7 +1147,6 @@ class LLMAnalyzer:
                     StructuredAnalysisResult(
                         time=item.publish_time.strftime("%Y-%m-%d %H:%M"),
                         category=categories[i % len(categories)],
-                        surprise_score=50 + (i * 10) % 50,
                         title=item.title,
                         body=f"模拟分析: {item.title[:50]}...",
                         source=[item.url],
@@ -1110,7 +1189,6 @@ class LLMAnalyzer:
             return StructuredAnalysisResult(
                 time=datetime.now().strftime("%Y-%m-%d %H:%M"),
                 category="BlackSwan",
-                surprise_score=75,
                 title=content[:50],
                 body=f"模拟分析: {content[:50]}...",
                 source=["https://example.com/mock"],

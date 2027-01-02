@@ -13,8 +13,11 @@
   <section class="panel" id="prompt-{{ item.name }}">
     <div class="prompt-head">
       <h2>{{ item.title }}</h2>
-      <span class="prompt-name">{{ item.name }}{% if item.customized %} · 已覆盖文件{% endif %}</span>
+      <span class="prompt-name">{{ item.name }}{% if item.customized %} · 已覆盖文件{% endif %}{% if item.needs_review %} · 需复核{% endif %}</span>
     </div>
+    {% if item.needs_review %}
+    <p class="banner warn">这份分析提示词含有无法可靠识别的旧名单或评分段落。分析时会保留原文并追加新版筛选契约，请复核后保存。</p>
+    {% endif %}
     <form method="post" action="/prompts/{{ item.name }}" class="stack">
       <textarea class="prompt-body" name="body" spellcheck="false">{{ item.body }}</textarea>
       <div class="prompt-actions">

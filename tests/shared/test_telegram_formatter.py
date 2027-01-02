@@ -343,7 +343,7 @@ class TestComplexFormatting:
             source_url="https://example.com/news/123",
         )
         assert "2024-01-01 12:00" in result
-        assert "80" in result
+        assert " | 80 | " not in result
         assert "比特币价格突破新高" in result
         assert "example.com" in result  # 域名作为链接文本
         assert "https://example.com/news/123" in result  # URL在链接中
@@ -359,8 +359,7 @@ class TestComplexFormatting:
             body="测试",
             source_url="https://test.com",
         )
-        # 验证包含评分
-        assert "100" in result
+        assert " | 100 | " not in result
         assert "test.com" in result
 
     def test_format_message_item_low_score(self):
@@ -374,8 +373,7 @@ class TestComplexFormatting:
             body="测试",
             source_url="https://test.com",
         )
-        # 验证包含评分
-        assert "10" in result
+        assert " | 10 | " not in result
         assert "test.com" in result
 
     def test_format_message_item_shows_every_source_url(self):
@@ -412,7 +410,7 @@ class TestComplexFormatting:
         )
         footer = result.strip().split("\n")[-1]
         assert footer == (
-            "12:00 | 80 | [example](https://example.com/news/123)"
+            "12:00 | [example](https://example.com/news/123)"
             " | [cointelegraph](https://cointelegraph.com/news/2) | NVDA, BTC"
         )
 

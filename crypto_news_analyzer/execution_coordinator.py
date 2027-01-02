@@ -38,6 +38,17 @@ from .storage.data_manager import DataManager
 from .crawlers.data_source_factory import get_data_source_factory
 from .analyzers.llm_analyzer import LLMAnalyzer, sort_content_items_oldest_first
 from .market_data.hourly_returns import collect_unique_ticks, fetch_hourly_return_series
+from .market_data.market_alerts import (
+    detect_market_alerts,
+    format_market_alerts,
+    load_market_alert_config,
+)
+from .watchlist import (
+    WatchlistDocument,
+    WatchlistSnapshot,
+    default_watchlist_items,
+    snapshot_watchlist,
+)
 from .reporters.report_generator import ReportGenerator, create_analyzed_data
 from .reporters.telegram_sender import TelegramSenderSync, create_telegram_config
 from .models import (
@@ -145,6 +156,7 @@ class MainController:
         self.market_snapshot_service: Optional[Any] = None  # MarketSnapshotService实例（可选）
         self.embedding_service: Optional[Any] = None
         self.semantic_search_service: Optional[Any] = None
+        self._last_watchlist_snapshot: Optional[WatchlistSnapshot] = None
         self.analysis_repository: Optional[Any] = None
         self.ingestion_repository: Optional[Any] = None
         self.content_repository: Optional[Any] = None
@@ -1256,14 +1268,23 @@ class MainController:
 
             all_content_items = sort_content_items_oldest_first(all_content_items)
 
-            # 获取最小超出预期阈值
-            llm_config = self.config_manager.config_data.get("llm_config", {})
-            min_surprise_score = llm_config.get("min_surprise_score", 50)
+            watchlist_snapshot, used_default_news_focus = self._capture_task_watchlist()
+            news_watchlist = watchlist_snapshot.news_items()
+            market_alerts = None
+            if not used_default_news_focus:
+                market_alerts = self._compute_task_market_alerts(
+                    watchlist_snapshot,
+                    all_content_items,
+                    analysis_time_window_hours,
+                )
 
             # 分析只走手动触发的去重路径：调用方传入的历史标题，并在批次之间滚动累积。
             analysis_results = self.llm_analyzer.analyze_content_batch(
                 all_content_items,
                 historical_titles=list(manual_historical_titles or []),
+                news_watchlist=news_watchlist,
+                market_alerts=market_alerts,
+                watchlist_version=watchlist_snapshot.version,
             )
 
             # 分类内容 - 注意这里存储的是 StructuredAnalysisResult 而不是 ContentItem
@@ -1271,10 +1292,6 @@ class MainController:
             analysis_dict = {}
 
             for item, analysis in zip(all_content_items, analysis_results):
-                # 跳过超出预期程度低于阈值的内容
-                if analysis.surprise_score < min_surprise_score:
-                    continue
-
                 category = analysis.category
 
                 if category not in categorized_items:
@@ -1298,6 +1315,66 @@ class MainController:
             result["errors"].append(error_msg)
 
         return result
+
+    def _capture_task_watchlist(self) -> tuple[WatchlistSnapshot, bool]:
+        """Read the watchlist once for this task, falling back when storage fails."""
+        try:
+            if self.data_manager is None:
+                raise RuntimeError("数据管理器未初始化")
+            document = self.data_manager.get_watchlist()
+            snapshot = snapshot_watchlist(document)
+            self._last_watchlist_snapshot = snapshot
+            return snapshot, False
+        except Exception as exc:
+            self.logger.warning("读取观察名单失败: %s", exc)
+            if self._last_watchlist_snapshot is not None:
+                self.logger.warning("改用最近一次成功读取的观察名单快照")
+                return self._last_watchlist_snapshot, False
+            self.logger.warning("没有可用的观察名单快照，仅使用默认新闻关注并跳过行情异动")
+            fallback = snapshot_watchlist(
+                WatchlistDocument(version=0, items=default_watchlist_items())
+            )
+            return fallback, True
+
+    def _compute_task_market_alerts(
+        self,
+        watchlist_snapshot: WatchlistSnapshot,
+        content_items: List[ContentItem],
+        analysis_time_window_hours: Optional[int],
+    ) -> Optional[str]:
+        """Compute market alerts once for the current analysis task."""
+        time_window_hours = analysis_time_window_hours
+        if time_window_hours is None and self.config_manager is not None:
+            try:
+                time_window_hours = self.config_manager.get_time_window_hours()
+            except Exception:
+                time_window_hours = 24
+        if not isinstance(time_window_hours, int) or time_window_hours <= 0:
+            time_window_hours = 24
+
+        window_end = datetime.now(timezone.utc)
+        window_start = window_end - timedelta(hours=time_window_hours)
+        message_times = [
+            item.publish_time
+            for item in content_items
+            if getattr(item, "publish_time", None) is not None
+        ]
+        config_payload = {}
+        if self.config_manager is not None:
+            config_payload = getattr(self.config_manager, "config_data", {}) or {}
+        alert_config = load_market_alert_config(config_payload)
+        result = detect_market_alerts(
+            watchlist_snapshot.market_items(),
+            window_start,
+            window_end,
+            config=alert_config,
+            message_times=message_times,
+        )
+        return format_market_alerts(
+            result,
+            message_times=message_times,
+            max_lines=alert_config.max_alert_lines,
+        )
 
     def _execute_reporting_stage(
         self,

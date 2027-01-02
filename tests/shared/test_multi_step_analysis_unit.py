@@ -373,7 +373,6 @@ class TestStructuredOutputValidation:
         
         assert result.is_valid is False
         assert len(result.errors) > 0
-        assert any("surprise_score" in err for err in result.errors)
         assert any("summary" in err for err in result.errors)
         assert any("source" in err for err in result.errors)
     
@@ -392,8 +391,8 @@ class TestStructuredOutputValidation:
         
         result = manager.validate_output_structure(response)
         
-        assert result.is_valid is False
-        assert any("0-100" in err for err in result.errors)
+        assert not any("0-100" in err for err in result.errors)
+        assert not any("surprise_score" in err for err in result.errors)
     
     def test_validate_source_url_format(self):
         """测试source URL格式验证 (需求 5.14)"""
@@ -723,7 +722,6 @@ class TestBatchAnalysisAndDeduplication:
             assert isinstance(result, StructuredAnalysisResult)
             assert result.time is not None
             assert result.category is not None
-            assert 0 <= result.surprise_score <= 100
     
     def test_batch_analysis_empty_input(self):
         """测试空输入的批量分析 (需求 5.17)"""
@@ -915,7 +913,6 @@ class TestFourStepAnalysisWorkflow:
             assert isinstance(result, StructuredAnalysisResult)
             assert result.time is not None
             assert result.category is not None
-            assert 0 <= result.surprise_score <= 100
             assert result.summary is not None
             assert result.source is not None
     
