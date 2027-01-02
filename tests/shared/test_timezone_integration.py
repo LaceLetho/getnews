@@ -136,8 +136,8 @@ class TestTimezoneIntegration(unittest.TestCase):
         self.assertIn("小时快讯", report)
         
         # 验证报告格式正确
-        self.assertIn("大户动向", report)
-        self.assertIn("利率事件", report)
+        self.assertIn("测试新闻1", report)
+        self.assertIn("测试新闻2", report)
     
     def test_command_handler_rate_limit_uses_utc8(self):
         """测试命令处理器的速率限制使用UTC+8时区"""

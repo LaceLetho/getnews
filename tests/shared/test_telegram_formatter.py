@@ -396,18 +396,25 @@ class TestComplexFormatting:
         assert "example.com" in result
         assert "cointelegraph.com" in result
 
-    def test_format_message_item_shows_tick_codes(self):
+    def test_format_message_item_shows_tick_codes_after_links(self):
         formatter = TelegramFormatter()
         result = formatter.format_message_item(
-            time="2024-01-01 12:00",
+            time="Mon, 01 Jan 2024 04:00:00 +0000",
             category="Stock",
             surprise_score=80,
             title="英伟达发布超预期指引",
             body="数据中心收入高于市场预期。",
-            source_url="https://example.com/news/123",
+            source_url=[
+                "https://example.com/news/123",
+                "https://cointelegraph.com/news/2",
+            ],
             tick=["NVDA", "BTC"],
         )
-        assert "NVDA, BTC" in result
+        footer = result.strip().split("\n")[-1]
+        assert footer == (
+            "12:00 | 80 | [example](https://example.com/news/123)"
+            " | [cointelegraph](https://cointelegraph.com/news/2) | NVDA, BTC"
+        )
 
     def test_format_document_message_item_omits_score_and_url(self):
         """下载文件条目只保留时间和来源名称。"""
@@ -476,16 +483,6 @@ class TestComplexFormatting:
         assert "RSS源2" in result
         assert "失败" in result
         assert "连接超时" in result
-
-    def test_format_category_section(self):
-        """测试格式化分类章节"""
-        formatter = TelegramFormatter()
-        result = formatter.format_category_section(
-            category_name="大户动向", item_count=5, emoji="🐋"
-        )
-        assert "🐋" in result
-        assert "大户动向" in result
-        assert "5条" in result
 
     def test_format_section_header(self):
         """测试格式化章节标题"""

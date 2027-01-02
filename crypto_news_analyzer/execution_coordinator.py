@@ -387,7 +387,7 @@ class MainController:
             self.logger.info("LLM分析器初始化完成")
 
             # 初始化报告生成器
-            self.report_generator = ReportGenerator(omit_empty_categories=True)
+            self.report_generator = ReportGenerator()
             self.logger.info("报告生成器初始化完成")
 
             # 初始化Telegram发送器

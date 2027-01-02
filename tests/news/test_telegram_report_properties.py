@@ -4,7 +4,7 @@ Telegram报告生成属性测试
 使用Hypothesis进行属性测试，验证Telegram报告生成的正确性。
 包含以下属性测试：
 - 属性 12: Telegram格式适配正确性
-- 属性 13: 动态分类展示一致性
+- 属性 13: 消息列表展示一致性
 
 **功能: crypto-news-analyzer**
 **验证: 需求 7.1-7.18**
@@ -13,13 +13,14 @@ Telegram报告生成属性测试
 import pytest
 import re
 from datetime import datetime, timedelta
-from hypothesis import given, strategies as st, assume, settings
+from hypothesis import given, strategies as st, settings
 from typing import Dict, List
 
 from crypto_news_analyzer.reporters.report_generator import (
     ReportGenerator,
     AnalyzedData,
-    categorize_analysis_results
+    categorize_analysis_results,
+    create_analyzed_data
 )
 from crypto_news_analyzer.reporters.telegram_formatter import TelegramFormatter
 from crypto_news_analyzer.analyzers.structured_output_manager import StructuredAnalysisResult
@@ -198,7 +199,7 @@ class TestProperty12TelegramFormatCorrectness:
     属性 12: Telegram格式适配正确性
     
     对于任何生成的报告，应该正确适配Telegram格式，包含报告信息、
-    数据源状态、动态分类内容和市场快照，source字段格式化为可点击超链接。
+    消息内容和市场快照，source字段格式化为可点击超链接。
     """
     
     @given(
@@ -219,7 +220,7 @@ class TestProperty12TelegramFormatCorrectness:
         验证生成的报告包含所有必需部分：
         - 报告头部（时间窗口和时间范围）
         - 数据源状态
-        - 动态分类内容
+        - 消息内容
         """
         generator = ReportGenerator()
         
@@ -358,205 +359,47 @@ class TestProperty12TelegramFormatCorrectness:
 
 
 # ============================================================================
-# 属性 13: 动态分类展示一致性
-# **验证: 需求 7.4, 7.5, 7.11**
+# 属性 13: 消息列表展示一致性
 # ============================================================================
 
-class TestProperty13DynamicCategoryConsistency:
+class TestProperty13ChronologicalItemConsistency:
     """
-    属性 13: 动态分类展示一致性
-    
-    对于任何大模型返回的分类结果，报告生成器应该根据实际分类数量
-    动态调整报告结构，自动省略空分类。
+    属性 13: 消息列表展示一致性
+
+    对于任何大模型返回的分类结果，报告生成器应该把全部消息合并为
+    一个连续编号的列表，且不展示分类标题。
     """
-    
+
     @given(
         categorized_items=valid_categorized_items()
     )
     @settings(max_examples=100, deadline=None)
-    def test_dynamic_category_adjustment(
+    def test_all_items_listed_without_category_titles(
         self,
         categorized_items
     ):
-        """
-        **功能: crypto-news-analyzer, 属性 13: 动态分类展示一致性**
-        
-        验证报告根据实际分类数量动态调整结构
-        """
-        generator = ReportGenerator(omit_empty_categories=True)
-        
-        sections = generator.generate_dynamic_category_sections(categorized_items)
-        
-        # 计算非空分类数量
-        non_empty_categories = {
-            name: items for name, items in categorized_items.items()
-            if items
-        }
-        
-        # 验证生成的章节数量与非空分类数量一致
-        if non_empty_categories:
-            assert len(sections) == len(non_empty_categories), \
-                f"章节数量({len(sections)})应与非空分类数量({len(non_empty_categories)})一致"
-        else:
-            # 如果没有非空分类，应该有一个"暂无内容"的章节
-            assert len(sections) == 1, \
-                "没有内容时应该有一个提示章节"
-            assert "暂无" in sections[0] or "无" in sections[0], \
-                "应包含暂无内容的提示"
-    
-    @given(
-        categorized_items=valid_categorized_items()
-    )
-    @settings(max_examples=100, deadline=None)
-    def test_empty_categories_omitted(
-        self,
-        categorized_items
-    ):
-        """
-        **功能: crypto-news-analyzer, 属性 13: 动态分类展示一致性**
-        
-        验证空分类被自动省略（当配置启用时）
-        """
-        generator = ReportGenerator(omit_empty_categories=True)
-        
-        # 处理空分类
-        processed = generator.handle_empty_categories(categorized_items)
-        
-        # 验证所有保留的分类都非空
-        for category, items in processed.items():
-            assert len(items) > 0, \
-                f"分类 '{category}' 应该被省略，因为它是空的"
-        
-        # 验证空分类被移除
-        empty_categories = [
-            name for name, items in categorized_items.items()
-            if not items
-        ]
-        
-        for empty_cat in empty_categories:
-            assert empty_cat not in processed, \
-                f"空分类 '{empty_cat}' 应该被省略"
-    
-    @given(
-        categorized_items=valid_categorized_items()
-    )
-    @settings(max_examples=100, deadline=None)
-    def test_empty_categories_kept_when_configured(
-        self,
-        categorized_items
-    ):
-        """
-        **功能: crypto-news-analyzer, 属性 13: 动态分类展示一致性**
-        
-        验证当配置禁用省略时，空分类被保留
-        """
-        generator = ReportGenerator(omit_empty_categories=False)
-        
-        # 处理空分类
-        processed = generator.handle_empty_categories(categorized_items)
-        
-        # 验证所有分类都被保留
-        assert len(processed) == len(categorized_items), \
-            "禁用省略时，所有分类都应该被保留"
-        
-        for category in categorized_items.keys():
-            assert category in processed, \
-                f"分类 '{category}' 应该被保留"
-    
-    @given(
-        categorized_items=valid_categorized_items()
-    )
-    @settings(max_examples=100, deadline=None)
-    def test_category_ordering_by_item_count(
-        self,
-        categorized_items
-    ):
-        """
-        **功能: crypto-news-analyzer, 属性 13: 动态分类展示一致性**
-        
-        验证分类按内容数量降序排列
-        """
-        # 确保至少有2个非空分类
-        non_empty = {k: v for k, v in categorized_items.items() if v}
-        assume(len(non_empty) >= 2)
-        
-        generator = ReportGenerator(omit_empty_categories=True)
-        
-        sections = generator.generate_dynamic_category_sections(categorized_items)
-        
-        # 提取每个章节的分类名称和内容数量
-        category_counts = []
-        for section in sections:
-            for category, items in categorized_items.items():
-                if category in section and items:
-                    category_counts.append((category, len(items)))
-                    break
-        
-        # 验证按数量降序排列
-        if len(category_counts) >= 2:
-            for i in range(len(category_counts) - 1):
-                assert category_counts[i][1] >= category_counts[i + 1][1], \
-                    f"分类应按内容数量降序排列: {category_counts}"
-    
-    @given(
-        categorized_items=valid_categorized_items()
-    )
-    @settings(max_examples=100, deadline=None)
-    def test_all_categories_present_in_report(
-        self,
-        categorized_items
-    ):
-        """
-        **功能: crypto-news-analyzer, 属性 13: 动态分类展示一致性**
-        
-        验证所有非空分类都出现在报告中
-        """
-        generator = ReportGenerator(omit_empty_categories=True)
-        
-        sections = generator.generate_dynamic_category_sections(categorized_items)
-        all_sections_text = "\n".join(sections)
-        
-        # 验证所有非空分类都出现在报告中
-        for category, items in categorized_items.items():
-            if items:  # 只检查非空分类
-                assert category in all_sections_text, \
-                    f"非空分类 '{category}' 应该出现在报告中"
-    
-    @given(
-        categorized_items=valid_categorized_items()
-    )
-    @settings(max_examples=100, deadline=None)
-    def test_category_item_count_displayed(
-        self,
-        categorized_items
-    ):
-        """
-        **功能: crypto-news-analyzer, 属性 13: 动态分类展示一致性**
-        
-        验证每个分类显示正确的项目数量
-        """
-        generator = ReportGenerator(omit_empty_categories=True)
-        
-        sections = generator.generate_dynamic_category_sections(categorized_items)
-        
-        # 验证每个非空分类的数量显示
-        for category, items in categorized_items.items():
-            if items:
-                # 找到对应的章节
-                category_section = None
-                for section in sections:
-                    if category in section:
-                        category_section = section
-                        break
-                
-                assert category_section is not None, \
-                    f"应该找到分类 '{category}' 的章节"
-                
-                # 验证数量显示（可能是 "5条" 或 "(5)" 等格式）
-                item_count_str = str(len(items))
-                assert item_count_str in category_section, \
-                    f"分类 '{category}' 的章节应显示项目数量 {len(items)}"
-    
+        """验证全部消息连续编号，且不出现分类标题"""
+        generator = ReportGenerator()
+        results = [item for items in categorized_items.values() for item in items]
+        analyzed_data = create_analyzed_data(
+            categorized_items=categorized_items,
+            analysis_results=results,
+            time_window_hours=24
+        )
+        crawl_status = CrawlStatus(
+            rss_results=[], x_results=[], total_items=0, execution_time=datetime.now()
+        )
+
+        report = generator.generate_telegram_report(analyzed_data, crawl_status)
+
+        if not results:
+            assert "暂无" in report, "没有内容时应包含暂无内容的提示"
+            return
+
+        indices = [int(n) for n in re.findall(r'^(\d+)\. \*', report, re.MULTILINE)]
+        assert indices == list(range(1, len(results) + 1)), "全部消息应连续编号"
+        assert not re.search(r'\* \(\d+条\)', report), "报告不应包含分类标题"
+
     @given(
         results_list=valid_analysis_results_list()
     )
@@ -566,7 +409,7 @@ class TestProperty13DynamicCategoryConsistency:
         results_list
     ):
         """
-        **功能: crypto-news-analyzer, 属性 13: 动态分类展示一致性**
+        **功能: crypto-news-analyzer, 属性 13: 消息列表展示一致性**
         
         验证分类辅助函数正确地将结果按分类组织
         """
@@ -617,9 +460,7 @@ class TestIntegratedReportGeneration:
         
         验证完整的报告生成流程，包含所有必需部分且格式正确
         """
-        generator = ReportGenerator(
-            omit_empty_categories=True
-        )
+        generator = ReportGenerator()
         
         report = generator.generate_telegram_report(
             analyzed_data,

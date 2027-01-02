@@ -482,13 +482,13 @@ class TelegramFormatter:
         """格式化单条消息项
 
         根据需求7.6和7.7实现消息格式化：
-        - 包含大模型返回的所有字段（time、category、surprise_score、title、body、source、tick）
-        - 将 source 中的每个 URL 格式化为 Telegram 超链接
+        - 包含 time、surprise_score、title、body、source、tick 字段
+        - 将 source 中的每个 URL 格式化为 Telegram 超链接，tick 放在超链接之后
         - 将 RFC 2822 格式时间转换为东八区显示
 
         Args:
             time: 时间（RFC 2822格式字符串，如 "Mon, 15 Jan 2024 14:30:00 +0000"）
-            category: 分类
+            category: 分类（保留参数以保持向后兼容，但不展示）
             surprise_score: 超出预期程度，0-100
             title: 标题
             body: 正文
@@ -512,11 +512,11 @@ class TelegramFormatter:
         footer_parts = [
             self.escape_special_characters(simplified_time),
             str(surprise_score),
+            " | ".join(source_links),
         ]
         tick_text = self._format_tick_codes(tick)
         if tick_text:
             footer_parts.append(tick_text)
-        footer_parts.append(" | ".join(source_links))
         message += " | ".join(footer_parts)
 
         return message
@@ -595,24 +595,6 @@ class TelegramFormatter:
                 status_text += f" ({self.escape_special_characters(error_message[:50])})"
 
         return status_text
-
-    def format_category_section(
-        self,
-        category_name: str,
-        item_count: int,
-        emoji: str = "📊",
-    ) -> str:
-        """格式化分类章节标题
-
-        Args:
-            category_name: 分类名称
-            item_count: 该分类的消息数量
-            emoji: 分类图标
-
-        Returns:
-            格式化后的分类标题
-        """
-        return f"\n{emoji} *{self.escape_special_characters(category_name)}* ({item_count}条)\n"
 
 
 # 工具函数

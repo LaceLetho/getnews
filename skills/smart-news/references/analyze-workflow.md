@@ -22,7 +22,7 @@ The analyze workflow follows an asynchronous pattern:
 
 The initial POST returns immediately with job metadata. It does not return the analysis report. You must poll and fetch separately.
 
-HTTP `/analyze` returns the same time-ordered download document that Telegram attaches as a file. Telegram chat reports stay unchanged: they keep the categorized layout and tick footer, and they do not include hourly return lines or the download-document footer notes.
+HTTP `/analyze` returns the same time-ordered download document that Telegram attaches as a file. Telegram chat reports also list news items from earliest to latest without category headings. Each chat item footer is `time | surprise_score | source links | tick`. Chat reports do not include hourly return lines or the download-document footer notes.
 
 ## Creating an Analysis Job
 
@@ -243,7 +243,7 @@ The download document ends with footer notes in the same `---` style as the mode
 
 The timezone line is always present. The hourly-return line is omitted when the document has no hourly return lines. Telegram chat reports do not include these notes.
 
-If hourly market data cannot be fetched, the download document still contains the news items. Telegram continues to send the categorized chat report and attaches this download file.
+If hourly market data cannot be fetched, the download document still contains the news items. Telegram continues to send the chat report and attaches this download file.
 
 ## Job States
 

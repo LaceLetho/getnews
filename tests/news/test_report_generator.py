@@ -1,7 +1,7 @@
 """
 报告生成器单元测试
 
-测试ReportGenerator类的核心功能，包括动态分类展示和市场快照集成。
+测试ReportGenerator类的核心功能，包括按时间排序的聊天报告和下载文件。
 """
 
 import pytest
@@ -28,7 +28,7 @@ class TestReportGenerator:
     @pytest.fixture
     def report_generator(self):
         """创建报告生成器实例"""
-        return create_report_generator(include_market_snapshot=True, omit_empty_categories=True)
+        return create_report_generator(include_market_snapshot=True)
 
     @pytest.fixture
     def sample_analysis_results(self):
@@ -103,7 +103,6 @@ class TestReportGenerator:
 
         assert generator.formatter is not None
         assert isinstance(generator.formatter, TelegramFormatter)
-        assert generator.omit_empty_categories is True
 
     def test_initialization_with_custom_formatter(self):
         """测试使用自定义格式化器初始化"""
@@ -142,37 +141,66 @@ class TestReportGenerator:
         assert "成功" in status_section
         assert "失败" in status_section
 
-    def test_generate_dynamic_category_sections(self, report_generator, sample_analysis_results):
-        """测试生成动态分类章节"""
-        categorized = categorize_analysis_results(sample_analysis_results)
+    def test_generate_telegram_report_omits_category_titles(
+        self, report_generator, sample_analyzed_data, sample_crawl_status
+    ):
+        """聊天报告不包含分类标题。"""
+        report = report_generator.generate_telegram_report(
+            sample_analyzed_data, sample_crawl_status
+        )
 
-        sections = report_generator.generate_dynamic_category_sections(categorized)
+        assert "大户动向" not in report
+        assert "安全事件" not in report
+        assert "(2条)" not in report
+        assert "(1条)" not in report
+        assert "🐋" not in report
+        assert "巨鲸" in report
+        assert "DeFi" in report
+        assert "机构投资者" in report
 
-        # 应该有2个分类（大户动向、安全事件）
-        assert len(sections) == 2
+    def test_generate_telegram_report_lists_items_oldest_first(
+        self, report_generator, sample_crawl_status
+    ):
+        """聊天报告跨分类按时间从旧到新罗列，并连续编号。"""
 
-        # 验证每个章节包含分类名称
-        all_sections_text = "\n".join(sections)
-        assert "大户动向" in all_sections_text
-        assert "安全事件" in all_sections_text
+        def make_item(time: str, category: str, title: str) -> StructuredAnalysisResult:
+            return StructuredAnalysisResult(
+                time=time,
+                category=category,
+                surprise_score=80,
+                title=title,
+                body=title,
+                source="https://example.com/news/1",
+            )
 
-    def test_generate_category_section(self, report_generator, sample_analysis_results):
-        """测试生成单个分类章节"""
-        # 筛选出大户动向分类的结果
-        whale_items = [r for r in sample_analysis_results if r.category == "大户动向"]
+        data = AnalyzedData(
+            categorized_items={
+                "大户动向": [
+                    # 东八区次日 00:30，显示为 00:30，但晚于前一天的 23:00
+                    make_item("Mon, 01 Jan 2024 16:30:00 +0000", "大户动向", "跨日消息"),
+                    make_item("unknown", "大户动向", "时间未知消息"),
+                    make_item("Mon, 01 Jan 2024 04:00:00 +0000", "大户动向", "最早消息"),
+                ],
+                "安全事件": [
+                    make_item("Mon, 01 Jan 2024 23:00:00 +0800", "安全事件", "夜间消息"),
+                ],
+            },
+            time_window_hours=24,
+            start_time=datetime(2024, 1, 1, 0, 0),
+            end_time=datetime(2024, 1, 2, 0, 0),
+            total_items=4,
+        )
 
-        section = report_generator.generate_category_section("大户动向", whale_items)
+        report = report_generator.generate_telegram_report(data, sample_crawl_status)
 
-        # 验证包含分类名称和图标
-        assert "大户动向" in section
-        assert "🐋" in section  # 大户动向的图标
-
-        # 验证包含消息数量
-        assert "2" in section  # 有2条大户动向消息
-
-        # 验证包含消息内容
-        assert "巨鲸" in section
-        assert "机构投资者" in section
+        expected = [
+            "1. *最早消息*",
+            "2. *夜间消息*",
+            "3. *跨日消息*",
+            "4. *时间未知消息*",
+        ]
+        positions = [report.index(entry) for entry in expected]
+        assert positions == sorted(positions)
 
     def test_format_message_item(self, report_generator):
         """测试格式化单条消息"""
@@ -210,7 +238,7 @@ class TestReportGenerator:
 
         formatted = report_generator.format_message_item(item, 1)
 
-        assert "NVDA, BTC" in formatted
+        assert formatted.strip().endswith("[example](https://example.com/news/1) | NVDA, BTC")
 
     def test_generate_document_report_omits_tick(
         self,
@@ -252,8 +280,9 @@ class TestReportGenerator:
 
         # 验证报告包含所有主要部分
         assert "小时快讯" in report
-        assert "大户动向" in report
-        assert "安全事件" in report
+        assert "1. *某巨鲸地址转移10000 ETH到交易所*" in report
+        assert "2. *某DeFi协议发现严重漏洞*" in report
+        assert "3. *机构投资者增持BTC*" in report
 
         # 验证报告不为空
         assert len(report) > 0
@@ -281,7 +310,6 @@ class TestReportGenerator:
         assert "85" not in document
         assert "https://example.com/news/1" in chat_report
         assert "85" in chat_report
-        assert "大户动向" in chat_report
 
     def test_generate_document_report_omits_category_titles(
         self,
@@ -634,58 +662,6 @@ class TestReportGenerator:
         assert "报告中的时区是北京时间（UTC+8）" not in chat_with
         assert "报告中的标的涨跌幅是 1 小时内的涨跌幅" not in chat_with
 
-    def test_handle_empty_categories(self, report_generator):
-        """测试处理空分类"""
-        categories = {
-            "大户动向": [
-                StructuredAnalysisResult(
-                    time="2024-01-01 12:00",
-                    category="大户动向",
-                    surprise_score=85,
-                    title="测试",
-                    body="测试",
-                    source="https://example.com/1",
-                )
-            ],
-            "安全事件": [],  # 空分类
-            "新产品": [],  # 空分类
-        }
-
-        # 启用省略空分类
-        report_generator.omit_empty_categories = True
-        result = report_generator.handle_empty_categories(categories)
-
-        # 应该只保留非空分类
-        assert len(result) == 1
-        assert "大户动向" in result
-        assert "安全事件" not in result
-        assert "新产品" not in result
-
-    def test_handle_empty_categories_keep_all(self, report_generator):
-        """测试保留所有分类（包括空分类）"""
-        categories = {
-            "大户动向": [
-                StructuredAnalysisResult(
-                    time="2024-01-01 12:00",
-                    category="大户动向",
-                    surprise_score=85,
-                    title="测试",
-                    body="测试",
-                    source="https://example.com/1",
-                )
-            ],
-            "安全事件": [],
-        }
-
-        # 禁用省略空分类
-        report_generator.omit_empty_categories = False
-        result = report_generator.handle_empty_categories(categories)
-
-        # 应该保留所有分类
-        assert len(result) == 2
-        assert "大户动向" in result
-        assert "安全事件" in result
-
     def test_split_report_if_needed_short(self, report_generator):
         """测试短报告不需要分割"""
         short_report = "这是一个短报告"
@@ -709,19 +685,6 @@ class TestReportGenerator:
         for part in parts:
             assert len(part) <= 4096
 
-    def test_set_and_get_category_emoji(self, report_generator):
-        """测试设置和获取分类图标"""
-        # 设置新的图标
-        report_generator.set_category_emoji("测试分类", "🎯")
-
-        # 获取图标
-        emoji = report_generator.get_category_emoji("测试分类")
-        assert emoji == "🎯"
-
-        # 获取不存在的分类应该返回默认图标
-        default_emoji = report_generator.get_category_emoji("不存在的分类")
-        assert default_emoji == "📄"
-
     def test_categorize_analysis_results_helper(self, sample_analysis_results):
         """测试分类辅助函数"""
         categorized = categorize_analysis_results(sample_analysis_results)
@@ -736,11 +699,8 @@ class TestReportGenerator:
 
     def test_create_report_generator_helper(self):
         """测试创建报告生成器辅助函数"""
-        generator = create_report_generator(
-            include_market_snapshot=False, omit_empty_categories=False, max_message_length=2000
-        )
+        generator = create_report_generator(include_market_snapshot=False, max_message_length=2000)
 
-        assert generator.omit_empty_categories is False
         assert generator.formatter.config.max_message_length == 2000
 
     def test_empty_categorized_items(self, report_generator, sample_crawl_status):
@@ -760,57 +720,6 @@ class TestReportGenerator:
 
         # 验证报告包含"暂无内容"提示
         assert "暂无" in report or "无" in report
-
-    def test_dynamic_category_ordering(self, report_generator):
-        """测试动态分类按内容数量排序"""
-        categorized = {
-            "分类A": [
-                StructuredAnalysisResult(
-                    time="2024-01-01 12:00",
-                    category="分类A",
-                    surprise_score=80,
-                    title="测试1",
-                    body="测试1",
-                    source="https://example.com/1",
-                )
-            ],
-            "分类B": [
-                StructuredAnalysisResult(
-                    time="2024-01-01 13:00",
-                    category="分类B",
-                    surprise_score=85,
-                    title="测试2",
-                    body="测试2",
-                    source="https://example.com/2",
-                ),
-                StructuredAnalysisResult(
-                    time="2024-01-01 14:00",
-                    category="分类B",
-                    surprise_score=90,
-                    title="测试3",
-                    body="测试3",
-                    source="https://example.com/3",
-                ),
-                StructuredAnalysisResult(
-                    time="2024-01-01 15:00",
-                    category="分类B",
-                    surprise_score=75,
-                    title="测试4",
-                    body="测试4",
-                    source="https://example.com/4",
-                ),
-            ],
-        }
-
-        sections = report_generator.generate_dynamic_category_sections(categorized)
-
-        # 分类B有3条内容，应该排在前面
-        # 分类A有1条内容，应该排在后面
-        all_text = "\n".join(sections)
-        pos_b = all_text.find("分类B")
-        pos_a = all_text.find("分类A")
-
-        assert pos_b < pos_a, "内容多的分类应该排在前面"
 
     def test_source_hyperlink_formatting(self, report_generator):
         """测试source字段被正确格式化为超链接"""
@@ -899,28 +808,6 @@ class TestEdgeCases:
 
         # 验证特殊字符被正确转义
         assert "\\" in formatted or formatted.count("*") % 2 == 0
-
-    def test_very_long_category_name(self):
-        """测试非常长的分类名称"""
-        generator = create_report_generator()
-
-        long_category = "这是一个非常非常非常非常非常非常长的分类名称" * 5
-
-        items = [
-            StructuredAnalysisResult(
-                time="2024-01-01 12:00",
-                category=long_category,
-                surprise_score=80,
-                title="测试",
-                body="测试",
-                source="https://example.com/1",
-            )
-        ]
-
-        section = generator.generate_category_section(long_category, items)
-
-        # 应该能够处理长分类名称
-        assert long_category in section
 
     def test_url_with_special_characters(self):
         """测试包含特殊字符的URL"""

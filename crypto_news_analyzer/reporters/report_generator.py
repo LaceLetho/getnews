@@ -1,7 +1,7 @@
 """
 报告生成器
 
-生成适配Telegram格式的结构化报告，支持动态分类展示和市场快照集成。
+生成适配Telegram格式的结构化报告，按时间从早到晚展示全部消息。
 """
 
 import logging
@@ -53,55 +53,26 @@ class ReportGenerator:
 
     根据需求7实现Telegram适配的报告生成功能：
     - 需求7.2: 在报告头部包含数据时间窗口信息
-    - 需求7.4: 按大模型返回的分类动态组织各消息大类
-    - 需求7.5: 支持动态分类展示，根据大模型返回的类别数量自动调整报告结构
+    - 聊天报告和下载文件都按时间从早到晚罗列全部消息，不展示分类标题
     - 需求7.7: 将source字段格式化为Telegram超链接形式
-    - 需求7.11: 某个类别没有内容时在报告中显示该类别为空或完全省略该类别
-    - 需求7.14: 为每个消息类别使用适当的Telegram格式化标记
     """
 
-    def __init__(
-        self,
-        telegram_formatter: Optional[TelegramFormatter] = None,
-        omit_empty_categories: bool = True,
-        prompt_file_path: str = "./prompts/analysis_prompt.md",
-    ):
+    def __init__(self, telegram_formatter: Optional[TelegramFormatter] = None):
         """
         初始化报告生成器
 
         Args:
             telegram_formatter: Telegram格式化器，如果为None则创建默认实例
-            omit_empty_categories: 是否省略空分类
-            prompt_file_path: 提示词文件路径，用于解析分类定义
         """
         self.formatter = telegram_formatter or TelegramFormatter()
-        self.omit_empty_categories = omit_empty_categories
         self.logger = logging.getLogger(__name__)
-
-        # 从提示词文件动态加载分类定义
-        try:
-            from crypto_news_analyzer.analyzers.category_parser import get_category_parser
-
-            parser = get_category_parser(prompt_file_path)
-            self.category_definitions = parser.parse_categories()
-            self.logger.info(f"从提示词文件加载了 {len(self.category_definitions)} 个分类定义")
-        except Exception as e:
-            self.logger.warning(f"无法从提示词文件加载分类定义，使用默认映射: {e}")
-            # 后备默认映射（使用英文key）
-            self.category_definitions = {}
-
-        # 构建英文key到emoji的映射（用于快速查找）
-        self.category_emojis = {cat.key: cat.emoji for cat in self.category_definitions.values()}
-        # 同时支持中文名称查找
-        self.category_emojis.update(
-            {cat.name: cat.emoji for cat in self.category_definitions.values()}
-        )
 
     def generate_telegram_report(self, data: AnalyzedData, status: CrawlStatus) -> str:
         """
         生成适配Telegram格式的完整报告
 
         根据需求7.1-7.15实现完整的报告生成功能。
+        全部消息按时间从早到晚罗列并连续编号，不包含分类标题。
 
         Args:
             data: 分析后的数据
@@ -120,9 +91,12 @@ class ReportGenerator:
 
         # 2. 数据源爬取状态 - 已移除，不再生成此部分
 
-        # 3. 动态分类内容部分
-        category_sections = self.generate_dynamic_category_sections(data.categorized_items)
-        report_sections.extend(category_sections)
+        # 3. 按时间排序的消息列表
+        items = self._collect_chronological_items(data.categorized_items)
+        if items:
+            report_sections.append(self._render_item_list(items))
+        else:
+            report_sections.append(self._generate_no_content_section())
 
         return self._finalize_report(report_sections, data.model_info)
 
@@ -147,17 +121,30 @@ class ReportGenerator:
         header = self.generate_report_header(data.time_window_hours, data.start_time, data.end_time)
         report_sections.append(header)
 
-        items = self._collect_document_items(data.categorized_items)
+        items = self._collect_chronological_items(data.categorized_items)
         hourly_events = self._collect_hourly_return_events(data.hourly_returns)
         if not items and not hourly_events:
-            no_content = self.formatter.format_section_header("分析结果", "📊")
-            no_content += "\n暂无符合条件的内容。"
-            report_sections.append(no_content)
+            report_sections.append(self._generate_no_content_section())
         else:
             report_sections.append(self._render_document_body(items, hourly_events))
 
         report = self._finalize_report(report_sections, data.model_info)
         return report + self._generate_document_notes_section(bool(hourly_events))
+
+    def _generate_no_content_section(self) -> str:
+        """生成没有消息时的提示。"""
+        no_content = self.formatter.format_section_header("分析结果", "📊")
+        return no_content + "\n暂无符合条件的内容。"
+
+    def _render_item_list(
+        self, items: List[StructuredAnalysisResult], for_document: bool = False
+    ) -> str:
+        """按给定顺序连续编号并渲染消息列表。"""
+        message_items = [
+            self.format_message_item(item, index, for_document=for_document)
+            for index, item in enumerate(items, 1)
+        ]
+        return "".join(message_items).strip()
 
     def _render_document_body(
         self,
@@ -166,11 +153,7 @@ class ReportGenerator:
     ) -> str:
         """按时间交织小时行与消息；无小时数据时保持原有纯消息输出。"""
         if not hourly_events:
-            message_items = [
-                self.format_message_item(item, index, for_document=True)
-                for index, item in enumerate(items, 1)
-            ]
-            return "".join(message_items).strip()
+            return self._render_item_list(items, for_document=True)
 
         merged_events: List[
             Tuple[Tuple[int, datetime, int], Optional[str], Optional[StructuredAnalysisResult]]
@@ -271,17 +254,17 @@ class ReportGenerator:
             return ""
         return "|".join(parts)
 
-    def _collect_document_items(
+    def _collect_chronological_items(
         self, categorized_items: Dict[str, List[StructuredAnalysisResult]]
     ) -> List[StructuredAnalysisResult]:
-        """汇总下载文件中的消息，并按时间从早到晚排序。"""
+        """汇总各分类中的消息，并按时间从早到晚排序。"""
         items: List[StructuredAnalysisResult] = []
         for category_items in categorized_items.values():
             items.extend(category_items)
-        return sorted(items, key=self._document_item_sort_key)
+        return sorted(items, key=self._item_sort_key)
 
     @staticmethod
-    def _document_item_sort_key(item: StructuredAnalysisResult) -> Tuple[int, datetime]:
+    def _item_sort_key(item: StructuredAnalysisResult) -> Tuple[int, datetime]:
         """无法解析的时间排在可解析时间之后，相同时间保持原有相对顺序。"""
         parsed = parse_news_item_time(item.time)
         if parsed is None:
@@ -395,94 +378,6 @@ class ReportGenerator:
 
         return section_title + "\n".join(status_lines)
 
-    def generate_dynamic_category_sections(
-        self,
-        categorized_items: Dict[str, List[StructuredAnalysisResult]],
-    ) -> List[str]:
-        """
-        生成动态分类内容部分
-
-        根据需求7.4、7.5、7.11实现动态分类展示：
-        - 按大模型返回的分类动态组织各消息大类
-        - 根据实际分类数量自动调整报告结构
-        - 自动省略空分类（如果配置启用）
-
-        Args:
-            categorized_items: 按分类组织的分析结果
-
-        Returns:
-            分类章节列表
-        """
-        self.logger.info(f"生成动态分类章节，共 {len(categorized_items)} 个分类")
-
-        sections = []
-
-        # 处理空分类
-        if self.omit_empty_categories:
-            categorized_items = self.handle_empty_categories(categorized_items)
-
-        # 如果没有任何内容
-        if not categorized_items:
-            no_content = self.formatter.format_section_header("分析结果", "📊")
-            no_content += "\n暂无符合条件的内容。"
-            return [no_content]
-
-        # 按分类生成章节
-        # 排序：按每个分类的内容数量降序
-        sorted_categories = sorted(categorized_items.items(), key=lambda x: len(x[1]), reverse=True)
-
-        for category_name, items in sorted_categories:
-            if items or not self.omit_empty_categories:
-                section = self.generate_category_section(category_name, items)
-                sections.append(section)
-
-        return sections
-
-    def generate_category_section(
-        self,
-        category_name: str,
-        items: List[StructuredAnalysisResult],
-    ) -> str:
-        """
-        生成单个分类章节
-
-        根据需求7.6、7.7、7.14实现分类章节格式化：
-        - 聊天报告包含 time、surprise_score、title、body、tick、source 超链接
-        - 使用适当的Telegram格式化标记
-
-        Args:
-            category_name: 分类名称（可能是英文key或中文名称）
-            items: 该分类下的分析结果列表
-
-        Returns:
-            格式化后的分类章节
-        """
-        # 获取分类图标和中文名称
-        emoji = self.category_emojis.get(category_name, "📄")
-
-        # 尝试将英文key转换为中文名称
-        display_name = category_name
-        if category_name in self.category_definitions:
-            display_name = self.category_definitions[category_name].name
-
-        # 分类标题
-        section_header = self.formatter.format_category_section(display_name, len(items), emoji)
-
-        # 如果没有内容
-        if not items:
-            return section_header + "暂无内容。\n"
-
-        # 格式化每条消息
-        message_items = []
-        for i, item in enumerate(items, 1):
-            formatted_item = self.format_message_item(item, i)
-            message_items.append(formatted_item)
-
-        # 合并
-        section_content = section_header + "\n".join(message_items)
-
-        return section_content
-
     def format_message_item(
         self, item: StructuredAnalysisResult, index: int, for_document: bool = False
     ) -> str:
@@ -523,34 +418,6 @@ class ReportGenerator:
         formatted_with_index = f"\n{index}. {formatted}\n"
 
         return formatted_with_index
-
-    def handle_empty_categories(
-        self, categories: Dict[str, List[StructuredAnalysisResult]]
-    ) -> Dict[str, List[StructuredAnalysisResult]]:
-        """
-        处理空分类
-
-        根据需求7.11实现空分类处理：
-        - 如果配置为省略空分类，则移除空分类
-        - 否则保留空分类
-
-        Args:
-            categories: 原始分类字典
-
-        Returns:
-            处理后的分类字典
-        """
-        if not self.omit_empty_categories:
-            return categories
-
-        # 移除空分类
-        non_empty_categories = {name: items for name, items in categories.items() if items}
-
-        removed_count = len(categories) - len(non_empty_categories)
-        if removed_count > 0:
-            self.logger.info(f"省略了 {removed_count} 个空分类")
-
-        return non_empty_categories
 
     def split_report_if_needed(self, report: str) -> List[str]:
         """
@@ -599,29 +466,6 @@ class ReportGenerator:
         """
         return self.formatter.optimize_for_mobile_display(content)
 
-    def set_category_emoji(self, category: str, emoji: str) -> None:
-        """
-        设置分类图标
-
-        Args:
-            category: 分类名称
-            emoji: 图标
-        """
-        self.category_emojis[category] = emoji
-        self.logger.debug(f"设置分类 '{category}' 的图标为 '{emoji}'")
-
-    def get_category_emoji(self, category: str) -> str:
-        """
-        获取分类图标
-
-        Args:
-            category: 分类名称
-
-        Returns:
-            图标，如果未设置则返回默认图标
-        """
-        return self.category_emojis.get(category, "📄")
-
     def _generate_document_notes_section(self, include_hourly_note: bool) -> str:
         """
         生成下载文件末尾的说明。
@@ -663,7 +507,6 @@ class ReportGenerator:
 # 工具函数
 def create_report_generator(
     include_market_snapshot: bool = True,
-    omit_empty_categories: bool = True,
     max_message_length: int = 4096,
 ) -> ReportGenerator:
     """
@@ -671,7 +514,6 @@ def create_report_generator(
 
     Args:
         include_market_snapshot: 是否包含市场快照（已弃用，保留用于向后兼容）
-        omit_empty_categories: 是否省略空分类
         max_message_length: 最大消息长度
 
     Returns:
@@ -683,9 +525,7 @@ def create_report_generator(
 
     formatter = TelegramFormatter(formatter_config)
 
-    return ReportGenerator(
-        telegram_formatter=formatter, omit_empty_categories=omit_empty_categories
-    )
+    return ReportGenerator(telegram_formatter=formatter)
 
 
 def categorize_analysis_results(
