@@ -189,7 +189,7 @@ TELEGRAM_AUTHORIZED_USERS=5844680524,@wingperp,@mcfangpy,@Huazero,@long0short
 - `analysis-service`：启动公网分析服务，提供 `/health`、`/analyze` 接口，并启用 Telegram `/news_analyze`
 - `api-only`：仅启动 FastAPI 分析接口，不启用 Telegram 命令监听
 - `ingestion`：启动私有摄取循环，按 `EXECUTION_INTERVAL` 周期抓取内容
-- `console`：启动个人监控和数据源管理页。没有后台任务，适合在 Railway 上开启 Serverless，只在打开页面时唤醒
+- `console`：启动个人监控、数据源和观察名单管理页。没有后台任务，适合在 Railway 上开启 Serverless，只在打开页面时唤醒
 
 ```bash
 # 公网分析服务（默认监听 0.0.0.0:8080）
@@ -204,6 +204,21 @@ uv run python -m crypto_news_analyzer.main --mode ingestion
 # 个人监控页（需要 CONSOLE_PASSWORD）
 uv run python -m crypto_news_analyzer.main --mode console
 ```
+
+## 观察名单、行情异动与筛选记录
+
+新闻关注和行情监控共用一份带版本号的观察名单，存在数据库里。Console 的 `/watchlist` 页可搜索、按市场粘贴代码、改别名、分别开关新闻/行情、暂停或恢复，并一次保存。保存后下一次分析生效，无需重启。本页不抓行情，也不自动刷新。
+
+- 名单只在记录不存在时写入默认项。主动清空后不会自动回填。
+- 每项可只开新闻、只开行情，或两者都开。未上市名称可以不填代码；开启行情时必须有代码。
+- 两个页面同时保存时，过期版本会提示刷新，避免互相覆盖。校验失败会保留草稿并逐项提示。
+- 分析任务开始时读取一次名单快照。运行中改名单只影响下一任务。
+- 启用行情的标的会按已收盘小时价计算 1/3/6 小时自身及相对异动，并注入用户提示词的 `Market Alerts`。名单用于重点关注，不是排除条件；行情只提高优先级，不推断因果。无数据或超时时省略异动段，不阻塞新闻分析。
+- 每次分析写一份 `screening_runs` 记录：时间窗、模型、名单版本与快照、实际注入的异动、输入 ID、事件标题与来源 ID。记录压缩率 `1 − 输出事件数/输入消息数` 和原文覆盖率 `被引用的去重输入 ID 数/输入消息数`。空输入不算比例。覆盖率不是漏报率。
+- 用运行 ID 调用 `DataManager.review_screening_run(run_id)` 可复核原文和结果。新闻正文仍从 `content_items` 读取，不复制进筛选记录。
+- 漏报率需要第二期用独立盲审的重要事件集计算，第一期不提供该指标。
+
+行情异动阈值在 `config.jsonc` 的 `market_alerts` 段，不放进观察名单。
 
 维护说明：`migrate-postgres` 是 `docker-entrypoint.sh` 提供的一次性 PostgreSQL 迁移入口，仅用于部署/维护场景，不属于 `crypto_news_analyzer.main` 的常驻运行模式列表。
 

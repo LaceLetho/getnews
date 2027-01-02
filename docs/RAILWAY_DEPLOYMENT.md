@@ -10,7 +10,7 @@ The system runs as Railway app services sharing one PostgreSQL/pgvector database
 |---|---|---|---|
 | `crypto-news-analysis` | `analysis-service` | Public (domain: `news.tradao.xyz`) | HTTP API (`/analyze`, `/health`, `/ready`, `/semantic-search`), Telegram command listener |
 | `crypto-news-ingestion` | `ingestion` | Private (no public domain) | RSS/X/REST crawling, Telegram/V2EX message collection, daily topic research scheduler |
-| `crypto-news-console` | `console` | Public personal domain | Crawl health, datasource add/list/delete, on-demand Railway error logs |
+| `crypto-news-console` | `console` | Public personal domain | Crawl health, datasource add/list/delete, watchlist edit, on-demand Railway error logs |
 
 The services run from the same monorepo and share a single PostgreSQL/pgvector database. The ingestion service is a long-running scheduler loop; it must never sleep. The analysis service handles on-demand API traffic and is a candidate for Serverless. The console service has no background work and should sleep until someone opens the page.
 
