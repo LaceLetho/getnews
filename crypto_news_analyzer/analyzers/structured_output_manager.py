@@ -12,7 +12,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field, field_validator, model_validator, ValidationError
 from enum import Enum
 
-from ..prompt_documents import load_prompt_text
+from ..prompt_documents import load_effective_analysis_prompt
 from ..utils.llm_logging import (
     is_llm_debug_logging_enabled,
     llm_sdk_debug_logging,
@@ -26,11 +26,14 @@ from ..utils.llm_logging import (
 logger = logging.getLogger(__name__)
 
 
-def _promote_surprise_score(payload: Dict[str, Any]) -> None:
-    """把已删除的 weight_score 键收成 surprise_score。"""
-    if "surprise_score" not in payload and "weight_score" in payload:
-        payload["surprise_score"] = payload["weight_score"]
+def _ignore_historical_score_fields(payload: Dict[str, Any]) -> None:
+    """Accept leftover score keys from older model outputs and drop invalid values."""
     payload.pop("weight_score", None)
+    if "surprise_score" not in payload:
+        return
+    score = payload.get("surprise_score")
+    if isinstance(score, bool) or not isinstance(score, int) or not 0 <= score <= 100:
+        payload["surprise_score"] = None
 
 
 def normalize_tick_list(value: Any) -> List[str]:
@@ -88,7 +91,6 @@ class StructuredAnalysisResult(BaseModel):
             "example": {
                 "time": "Mon, 15 Jan 2024 14:30:00 +0000",
                 "category": "Whale",
-                "surprise_score": 85,
                 "title": "某巨鲸地址转移10000 ETH到交易所",
                 "body": "该地址在过去24小时内分批转移，目前交易所钱包余额增加显著，可能预示短期抛压",
                 "source": [
@@ -102,8 +104,8 @@ class StructuredAnalysisResult(BaseModel):
 
     time: str = Field(..., description="RFC 2822 timestamp")
     category: str = Field(..., description="Event category")
-    surprise_score: int = Field(
-        ..., ge=0, le=100, description="How far the event exceeds expectations"
+    surprise_score: Optional[int] = Field(
+        default=None, description="Ignored historical score field"
     )
     title: str = Field(..., min_length=1, description="Chinese title")
     body: str = Field(..., min_length=1, description="Chinese body content")
@@ -120,7 +122,7 @@ class StructuredAnalysisResult(BaseModel):
             return data
 
         normalized = dict(data)
-        _promote_surprise_score(normalized)
+        _ignore_historical_score_fields(normalized)
         summary = normalized.get("summary")
         if isinstance(summary, str):
             summary = summary.strip()
@@ -286,8 +288,8 @@ class IndexedAnalysisResult(BaseModel):
 
     time: str = Field(..., description="RFC 2822 timestamp")
     category: str = Field(..., description="Event category")
-    surprise_score: int = Field(
-        ..., ge=0, le=100, description="How far the event exceeds expectations"
+    surprise_score: Optional[int] = Field(
+        default=None, description="Ignored historical score field"
     )
     title: str = Field(..., min_length=1, description="Chinese title")
     body: str = Field(..., min_length=1, description="Chinese body content")
@@ -304,7 +306,7 @@ class IndexedAnalysisResult(BaseModel):
             return data
 
         normalized = dict(data)
-        _promote_surprise_score(normalized)
+        _ignore_historical_score_fields(normalized)
         summary = normalized.get("summary")
         if isinstance(summary, str):
             summary = summary.strip()
@@ -1337,7 +1339,7 @@ class StructuredOutputManager:
         """
         # 读取 analysis_prompt.md 中的 Output Format 部分
         try:
-            content = load_prompt_text(Path("prompts/analysis_prompt.md"))
+            content = load_effective_analysis_prompt(Path("prompts/analysis_prompt.md"))
 
             # 提取 Output Format 部分
             import re
@@ -1377,7 +1379,6 @@ class StructuredOutputManager:
         {
             "time": "RFC 2822 格式时间",
             "category": "根据上文[Category Definitions]分类，如：Stock、Whale、TraderView、MacroLiquidity、BlackSwan",
-            "surprise_score": "0-100 的整数，表示超出预期的程度",
             "title": "标题",
             "body": "正文",
             "source": [1],
@@ -1394,7 +1395,6 @@ class StructuredOutputManager:
 {
     "time": "RFC 2822 格式时间",
     "category": "根据上文[Category Definitions]分类，如：Stock、Whale、TraderView、MacroLiquidity、BlackSwan",
-    "surprise_score": "0-100 的整数，表示超出预期的程度",
     "title": "标题",
     "body": "正文",
     "source": "原始 URL",
@@ -1477,7 +1477,7 @@ class StructuredOutputManager:
             errors.append("缺少必需字段: summary")
 
         # 检查必需字段
-        required_fields = ["time", "category", "surprise_score", "title", "body", "source"]
+        required_fields = ["time", "category", "title", "body", "source"]
         for field in required_fields:
             if field not in result:
                 errors.append(f"缺少必需字段: {field}")
@@ -1488,12 +1488,6 @@ class StructuredOutputManager:
 
         if "category" in result and not isinstance(result["category"], str):
             errors.append("category字段必须是字符串")
-
-        if "surprise_score" in result:
-            if not isinstance(result["surprise_score"], int):
-                errors.append("surprise_score字段必须是整数")
-            elif not 0 <= result["surprise_score"] <= 100:
-                errors.append("surprise_score必须在0-100之间")
 
         if "title" in result:
             if not isinstance(result["title"], str):
@@ -1540,7 +1534,7 @@ class StructuredOutputManager:
             return {}
 
         normalized = dict(result)
-        _promote_surprise_score(normalized)
+        _ignore_historical_score_fields(normalized)
         summary = normalized.get("summary")
         if isinstance(summary, str):
             summary = summary.strip()
@@ -1951,7 +1945,6 @@ class StructuredOutputManager:
         single_example = {
             "time": "Mon, 15 Jan 2024 14:30:00 +0000",
             "category": "Whale",
-            "surprise_score": 85,
             "title": "某巨鲸地址转移10000 ETH到交易所",
             "body": "该地址在过去24小时内分批转移，目前交易所钱包余额增加显著，可能预示短期抛压",
             "source": [
@@ -1968,7 +1961,6 @@ class StructuredOutputManager:
                     {
                         "time": "Mon, 15 Jan 2024 15:45:00 +0000",
                         "category": "Regulation",
-                        "surprise_score": 95,
                         "title": "SEC批准现货比特币ETF",
                         "body": "这是自2013年以来首次批准，标志着加密货币监管的重大转折点，预计将带来大量机构资金流入",
                         "source": [

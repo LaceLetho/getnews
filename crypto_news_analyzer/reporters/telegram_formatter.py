@@ -473,27 +473,27 @@ class TelegramFormatter:
         self,
         time: str,
         category: str,
-        surprise_score: int,
         title: str,
         body: str,
         source_url: Union[str, List[str]],
         tick: Optional[List[str]] = None,
+        surprise_score: Optional[int] = None,
     ) -> str:
         """格式化单条消息项
 
         根据需求7.6和7.7实现消息格式化：
-        - 包含 time、surprise_score、title、body、source、tick 字段
+        - 包含 time、title、body、source、tick 字段
         - 将 source 中的每个 URL 格式化为 Telegram 超链接，tick 放在超链接之后
         - 将 RFC 2822 格式时间转换为东八区显示
 
         Args:
             time: 时间（RFC 2822格式字符串，如 "Mon, 15 Jan 2024 14:30:00 +0000"）
             category: 分类（保留参数以保持向后兼容，但不展示）
-            surprise_score: 超出预期程度，0-100
             title: 标题
             body: 正文
             source_url: 来源 URL，或这条结果的全部来源 URL
             tick: 关联的股票或虚拟币代码
+            surprise_score: 历史评分字段，展示时忽略
 
         Returns:
             格式化后的消息项
@@ -511,7 +511,6 @@ class TelegramFormatter:
         )
         footer_parts = [
             self.escape_special_characters(simplified_time),
-            str(surprise_score),
             " | ".join(source_links),
         ]
         tick_text = self._format_tick_codes(tick)

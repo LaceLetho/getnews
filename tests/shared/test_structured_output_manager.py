@@ -40,7 +40,7 @@ class TestStructuredAnalysisResult:
 
         assert result.time == "2024-01-01 12:00"
         assert result.category == "大户动向"
-        assert result.surprise_score == 85
+        assert result.title == "某巨鲸地址转移10000 ETH到交易所"
         assert result.title == "某巨鲸地址转移10000 ETH到交易所"
         assert result.body == "某巨鲸地址转移10000 ETH到交易所"
         assert result.source == ["https://example.com/news/123"]
@@ -88,48 +88,25 @@ class TestStructuredAnalysisResult:
         assert result.tick == []
 
     def test_surprise_score_validation(self):
-        """测试surprise_score的范围验证"""
-        # 有效范围
+        """历史评分字段可缺省，非法值会被忽略。"""
         result = StructuredAnalysisResult(
             time="2024-01-01 12:00",
             category="测试",
-            surprise_score=0,
             title="测试",
             body="测试",
             source="https://example.com",
         )
-        assert result.surprise_score == 0
+        assert result.surprise_score is None
 
-        result = StructuredAnalysisResult(
+        ignored = StructuredAnalysisResult(
             time="2024-01-01 12:00",
             category="测试",
-            surprise_score=100,
+            surprise_score=101,
             title="测试",
             body="测试",
             source="https://example.com",
         )
-        assert result.surprise_score == 100
-
-        # 无效范围
-        with pytest.raises(ValidationError):
-            StructuredAnalysisResult(
-                time="2024-01-01 12:00",
-                category="测试",
-                surprise_score=-1,
-                title="测试",
-                body="测试",
-                source="https://example.com",
-            )
-
-        with pytest.raises(ValidationError):
-            StructuredAnalysisResult(
-                time="2024-01-01 12:00",
-                category="测试",
-                surprise_score=101,
-                title="测试",
-                body="测试",
-                source="https://example.com",
-            )
+        assert ignored.surprise_score is None
 
     def test_empty_field_validation(self):
         """测试空字段验证"""
@@ -277,7 +254,7 @@ class TestStructuredOutputManager:
         assert "properties" in schema
         assert "time" in schema["properties"]
         assert "category" in schema["properties"]
-        assert "surprise_score" in schema["properties"]
+        assert "surprise_score" not in schema.get("required", [])
         assert "title" in schema["properties"]
         assert "body" in schema["properties"]
         assert "source" in schema["properties"]
@@ -375,8 +352,8 @@ class TestStructuredOutputManager:
                 {
                     "time": "2024-01-01 12:00",
                     "category": "大户动向",
-                    "surprise_score": 150,  # 超出范围
-                    "title": "测试",
+                    "surprise_score": 150,  # 历史评分字段应被忽略
+                    "title": "",
                     "body": "测试",
                     "body": "测试",
                     "source": "https://example.com",
@@ -395,7 +372,7 @@ class TestStructuredOutputManager:
 
         assert "time" in example
         assert "category" in example
-        assert "surprise_score" in example
+        assert "surprise_score" not in example
         assert "title" in example
         assert "body" in example
         assert "source" in example
@@ -507,7 +484,7 @@ class TestStructuredOutputManager:
 
         assert "time" in instruction
         assert "category" in instruction
-        assert "surprise_score" in instruction
+        assert "surprise_score" not in instruction
         assert "title" in instruction
         assert "body" in instruction
         assert "source" in instruction

@@ -347,13 +347,11 @@ class TestStructuredOutputConsistency:
         # 验证：字段类型正确
         assert isinstance(result.time, str), "time应该是字符串"
         assert isinstance(result.category, str), "category应该是字符串"
-        assert isinstance(result.surprise_score, int), "surprise_score应该是整数"
         assert isinstance(result.summary, str), "summary应该是字符串"
         assert isinstance(result.source, list), "source应该是URL列表"
         assert result.source, "source不能为空"
         
         # 验证：字段值有效
-        assert 0 <= result.surprise_score <= 100, "surprise_score应该在0-100之间"
         assert all(url.startswith("http") for url in result.source), "source应该是有效的URL"
     
     @given(results=st.lists(valid_structured_result(), min_size=0, max_size=20))

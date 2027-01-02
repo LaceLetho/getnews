@@ -296,7 +296,6 @@ class TestLLMAnalyzer:
             assert isinstance(result, StructuredAnalysisResult)
             assert result.time is not None
             assert result.category is not None
-            assert 0 <= result.surprise_score <= 100
             assert result.summary is not None
             assert result.source is not None
 
@@ -427,7 +426,6 @@ class TestLLMAnalyzer:
 
         assert isinstance(result, StructuredAnalysisResult)
         assert result.category is not None
-        assert 0 <= result.surprise_score <= 100
 
     def test_batch_processing_with_multiple_batches(self, mock_content_items):
         """测试多批次处理"""
@@ -898,7 +896,6 @@ class TestLLMAnalyzerIntegration:
         for result in results:
             assert isinstance(result, StructuredAnalysisResult)
             assert result.category is not None
-            assert 0 <= result.surprise_score <= 100
 
     def test_dynamic_category_extraction(self, mock_content_items):
         """测试动态分类提取"""
