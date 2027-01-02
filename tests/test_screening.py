@@ -569,7 +569,9 @@ def test_batches_retries_and_fallback_receive_watchlist_and_alerts_outside_stati
         assert "NVDA 1h +3.2%" in prompt
         assert "因果" in prompt or "priority" in prompt.lower() or "优先级" in prompt
         assert "相对 XXX" in prompt
-        assert "更高门槛" in prompt
+        assert "稳健z" in prompt
+        assert "普通门槛" in prompt
+        assert "优先门槛" in prompt
         assert "北京时间" in prompt
         assert "起止时间" in prompt
     for prompt in captured_system:
@@ -752,7 +754,8 @@ def test_market_alerts_are_injected_even_when_market_summary_is_disabled(
     assert captured
     assert "# Market Alerts" in captured[0]
     assert "BTC 1h +2.8%" in captured[0]
-    assert "「优先」表示波动达到更高门槛" in captured[0]
+    assert "稳健z" in captured[0]
+    assert "兜底幅度比" in captured[0]
     assert "北京时间" in captured[0]
     assert "起止时间" in captured[0]
     assert "# Current Market Context" not in captured[0]

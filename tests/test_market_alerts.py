@@ -401,6 +401,13 @@ class TestPeriodAlerts:
         assert alert.own_return_pct == pytest.approx(0.6, abs=0.05)
         assert abs(alert.own_return_pct) >= 0.5
         assert alert.close_time == window_end
+        assert alert.score_kind == "robust_z"
+        assert alert.score_threshold in {3.0, 5.0}
+        assert alert.z_score >= alert.score_threshold
+        text = format_market_alerts(result)
+        assert text is not None
+        assert "稳健z" in text
+        assert "超过普通门槛" in text or "超过优先门槛" in text
 
     def test_three_hour_alert_when_one_hour_is_below_magnitude_floor(self) -> None:
         fake = FakeMarketData()
@@ -531,6 +538,14 @@ class TestPeriodAlerts:
         alert = next(item for item in result.alerts if item.symbol == "BTC")
         assert alert.own_return_pct == pytest.approx(3.0, abs=0.01)
         assert abs(alert.own_return_pct) >= 2.0
+        assert alert.score_kind == "fallback_ratio"
+        assert alert.score_threshold == 1.0
+        assert alert.z_score == pytest.approx(1.5, abs=0.01)
+        assert alert.priority is False
+        text = format_market_alerts(result)
+        assert text is not None
+        assert "兜底幅度比 1.50 超过门槛 1.00" in text
+        assert "稳健z" not in text
 
 
 class TestGapsSessionsAndDst:
@@ -869,8 +884,9 @@ class TestAlertFormatting:
         beijing_end = window_end.astimezone(BEIJING).strftime("%m-%d %H:%M")
         assert f"至 {beijing_end}" in text
         assert "北京时间" in text
+        assert "稳健z" in text or "兜底幅度比" in text
         if any(alert.priority for alert in result.alerts):
-            assert "优先（波动达到更高门槛）" in text
+            assert "优先门槛" in text
 
     def test_formats_named_baseline_priority_and_beijing_clock(self) -> None:
         close_time = datetime(2026, 1, 2, 5, 0, tzinfo=UTC)
@@ -890,6 +906,8 @@ class TestAlertFormatting:
             close_time=close_time,
             trigger="own",
             benchmark_symbol="QQQ",
+            score_kind="robust_z",
+            score_threshold=5.0,
         )
         btc = MarketAlert(
             item_id="btc",
@@ -906,17 +924,22 @@ class TestAlertFormatting:
             priority=False,
             close_time=close_time,
             trigger="own",
+            score_kind="robust_z",
+            score_threshold=3.0,
         )
         text = format_market_alerts(MarketAlertResult(alerts=[meta, btc]))
 
         assert text is not None
         assert (
-            "META -1.52% 相对 QQQ -0.54% 优先（波动达到更高门槛） "
+            "META -1.52% 相对 QQQ -0.54% 稳健z 5.40 超过优先门槛 5.00 "
             "北京时间 01-02 07:00 至 01-02 13:00" in text
         )
         btc_line = next(line for line in text.splitlines() if line.startswith("BTC "))
-        assert btc_line == "BTC -2.09% 北京时间 01-02 12:00 至 01-02 13:00"
+        assert btc_line == (
+            "BTC -2.09% 稳健z 3.20 超过普通门槛 3.00 北京时间 01-02 12:00 至 01-02 13:00"
+        )
         assert "相对" not in btc_line
+        assert "优先（" not in text
         assert "1h" not in text
         assert "6h" not in text
 
@@ -943,4 +966,61 @@ class TestAlertFormatting:
             config=MarketAlertConfig(us_benchmark_symbol="SPY"),
         )
 
-        assert text == "NVDA +3.20% 相对 SPY +2.10% 北京时间 01-02 12:00 至 01-02 13:00"
+        assert text == (
+            "NVDA +3.20% 相对 SPY +2.10% 稳健z 4.40 超过普通门槛 3.00 "
+            "北京时间 01-02 12:00 至 01-02 13:00"
+        )
+
+    def test_formats_fallback_ratio_without_inventing_a_z_score(self) -> None:
+        close_time = datetime(2026, 1, 2, 5, 0, tzinfo=UTC)
+        eth = MarketAlert(
+            item_id="eth",
+            symbol="ETH",
+            name="ETH",
+            market="crypto",
+            source="binance",
+            session="crypto",
+            period_hours=1,
+            direction="up",
+            own_return_pct=2.5,
+            relative_return_pct=0.4,
+            z_score=1.25,
+            priority=False,
+            close_time=close_time,
+            trigger="own",
+            benchmark_symbol="BTC",
+            score_kind="fallback_ratio",
+            score_threshold=1.0,
+        )
+        text = format_market_alerts(MarketAlertResult(alerts=[eth]))
+
+        assert text == (
+            "ETH +2.50% 相对 BTC +0.40% 兜底幅度比 1.25 超过门槛 1.00 "
+            "北京时间 01-02 12:00 至 01-02 13:00"
+        )
+        assert "稳健z" not in text
+
+    def test_omits_metric_numbers_when_score_is_not_finite(self) -> None:
+        close_time = datetime(2026, 1, 2, 5, 0, tzinfo=UTC)
+        btc = MarketAlert(
+            item_id="btc",
+            symbol="BTC",
+            name="BTC",
+            market="crypto",
+            source="binance",
+            session="crypto",
+            period_hours=1,
+            direction="down",
+            own_return_pct=-2.09,
+            relative_return_pct=None,
+            z_score=float("nan"),
+            priority=False,
+            close_time=close_time,
+            trigger="own",
+        )
+        text = format_market_alerts(MarketAlertResult(alerts=[btc]))
+
+        assert text == "BTC -2.09% 北京时间 01-02 12:00 至 01-02 13:00"
+        assert "稳健z" not in text
+        assert "兜底幅度比" not in text
+        assert "nan" not in text.lower()
