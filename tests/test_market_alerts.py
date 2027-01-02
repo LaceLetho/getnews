@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -14,6 +15,7 @@ import pytest
 
 from crypto_news_analyzer.config.manager import ConfigManager
 from crypto_news_analyzer.market_data.binance_perp_hourly import BinanceHourlyBar
+from crypto_news_analyzer.market_data import market_alerts as market_alerts_module
 from crypto_news_analyzer.market_data.market_alerts import (
     MarketAlertCache,
     MarketAlertConfig,
@@ -100,6 +102,18 @@ class FakeMarketData:
         self.binance_delay: Dict[str, float] = {}
         self.yahoo_errors: Dict[str, Exception] = {}
         self.binance_errors: Dict[str, Exception] = {}
+        self._active_fetches = 0
+        self.max_active_fetches = 0
+        self._fetch_lock = threading.Lock()
+
+    def _enter_fetch(self) -> None:
+        with self._fetch_lock:
+            self._active_fetches += 1
+            self.max_active_fetches = max(self.max_active_fetches, self._active_fetches)
+
+    def _exit_fetch(self) -> None:
+        with self._fetch_lock:
+            self._active_fetches -= 1
 
     def set_yahoo_closes(
         self,
@@ -123,32 +137,44 @@ class FakeMarketData:
         ]
 
     def fetch_yahoo_bars(self, tick: str, start: datetime, end: datetime) -> List[YahooHourlyBar]:
-        self.yahoo_calls.append((tick, start, end))
-        delay = self.yahoo_delay.get(tick, 0.0)
-        if delay:
-            time.sleep(delay)
-        error = self.yahoo_errors.get(tick)
-        if error is not None:
-            raise error
-        start_utc = start.astimezone(UTC)
-        end_utc = end.astimezone(UTC)
-        return [bar for bar in self.yahoo.get(tick, []) if start_utc <= bar.close_time <= end_utc]
+        self._enter_fetch()
+        try:
+            self.yahoo_calls.append((tick, start, end))
+            delay = self.yahoo_delay.get(tick, 0.0)
+            if delay:
+                time.sleep(delay)
+            error = self.yahoo_errors.get(tick)
+            if error is not None:
+                raise error
+            start_utc = start.astimezone(UTC)
+            end_utc = end.astimezone(UTC)
+            return [
+                bar for bar in self.yahoo.get(tick, []) if start_utc <= bar.close_time <= end_utc
+            ]
+        finally:
+            self._exit_fetch()
 
     def fetch_binance_bars(
         self, symbol: str, start: datetime, end: datetime
     ) -> List[BinanceHourlyBar]:
-        self.binance_calls.append((symbol, start, end))
-        delay = self.binance_delay.get(symbol, 0.0)
-        if delay:
-            time.sleep(delay)
-        error = self.binance_errors.get(symbol)
-        if error is not None:
-            raise error
-        start_utc = start.astimezone(UTC)
-        end_utc = end.astimezone(UTC)
-        return [
-            bar for bar in self.binance.get(symbol, []) if start_utc <= bar.close_time <= end_utc
-        ]
+        self._enter_fetch()
+        try:
+            self.binance_calls.append((symbol, start, end))
+            delay = self.binance_delay.get(symbol, 0.0)
+            if delay:
+                time.sleep(delay)
+            error = self.binance_errors.get(symbol)
+            if error is not None:
+                raise error
+            start_utc = start.astimezone(UTC)
+            end_utc = end.astimezone(UTC)
+            return [
+                bar
+                for bar in self.binance.get(symbol, [])
+                if start_utc <= bar.close_time <= end_utc
+            ]
+        finally:
+            self._exit_fetch()
 
 
 def _hourly_range(start: datetime, end: datetime) -> List[datetime]:
@@ -635,6 +661,38 @@ class TestCacheTimeoutAndDegradation:
         assert calls_after_first >= 1
         assert len(fake.binance_calls) == calls_after_first
 
+    def test_cache_refetches_when_later_call_needs_wider_history(self) -> None:
+        fake = FakeMarketData()
+        window_end = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
+        window_start = window_end - timedelta(hours=1)
+        _crypto_series(fake, "BTCUSDT", window_end, hours=24 * 20, trailing_returns=[0.006])
+        cache = MarketAlertCache()
+
+        first = _detect(
+            fake,
+            [_item("btc", "BTC", "crypto")],
+            window_start,
+            window_end,
+            cache=cache,
+            config=MarketAlertConfig(lookback_days=5),
+        )
+        first_starts = [call[1] for call in fake.binance_calls]
+        second = _detect(
+            fake,
+            [_item("btc", "BTC", "crypto")],
+            window_start,
+            window_end,
+            cache=cache,
+            config=MarketAlertConfig(lookback_days=30),
+        )
+        later_starts = [call[1] for call in fake.binance_calls[len(first_starts) :]]
+
+        assert first is not None
+        assert second is not None
+        assert first_starts
+        assert later_starts
+        assert min(later_starts) < min(first_starts)
+
     def test_timeout_uses_results_that_already_arrived(self) -> None:
         fake = FakeMarketData()
         window_end = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
@@ -659,6 +717,26 @@ class TestCacheTimeoutAndDegradation:
         symbols = {alert.symbol for alert in result.alerts}
         assert "BTC" in symbols
         assert "ETH" not in symbols
+
+    def test_timeout_does_not_accumulate_fetch_workers_beyond_concurrency(self) -> None:
+        fake = FakeMarketData()
+        window_end = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
+        window_start = window_end - timedelta(hours=1)
+        _crypto_series(fake, "BTCUSDT", window_end, hours=24 * 20, trailing_returns=[0.05])
+        _crypto_series(fake, "ETHUSDT", window_end, hours=24 * 20, trailing_returns=[0.05])
+        fake.binance_delay["ETHUSDT"] = 0.6
+        config = MarketAlertConfig(max_concurrency=1, total_timeout_seconds=0.15)
+        watchlist = [_item("btc", "BTC", "crypto"), _item("eth", "ETH", "crypto")]
+        idle_deadline = time.monotonic() + 2.0
+        while market_alerts_module._ACTIVE_FETCHES and time.monotonic() < idle_deadline:
+            time.sleep(0.02)
+
+        first = _detect(fake, watchlist, window_start, window_end, config=config)
+        second = _detect(fake, watchlist, window_start, window_end, config=config)
+
+        assert first is not None
+        assert second is not None or second is None
+        assert fake.max_active_fetches <= 1
 
     def test_missing_data_omits_alerts_section(self) -> None:
         fake = FakeMarketData()

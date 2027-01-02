@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import logging
 import math
+import threading
 import time
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from statistics import median
@@ -19,13 +20,18 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
 from .binance_perp_hourly import (
+    DEFAULT_TIMEOUT_SECONDS as BINANCE_DEFAULT_TIMEOUT_SECONDS,
     BinanceContract,
     BinanceHourlyBar,
     BinancePerpHourlyClient,
     is_binance_session_fill_hour,
     map_tick_to_candidate_symbols,
 )
-from .yahoo_hourly import YahooHourlyBar, fetch_yahoo_hourly_bars
+from .yahoo_hourly import (
+    DEFAULT_TIMEOUT_SECONDS as YAHOO_DEFAULT_TIMEOUT_SECONDS,
+    YahooHourlyBar,
+    fetch_yahoo_hourly_bars,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +48,9 @@ DEFAULT_PERIODS = (1, 3, 6)
 
 YahooBarsFn = Callable[[str, datetime, datetime], Sequence[YahooHourlyBar]]
 BinanceBarsFn = Callable[[str, datetime, datetime], Sequence[BinanceHourlyBar]]
+_FETCH_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="market-alerts")
+_FETCH_SLOT_COND = threading.Condition()
+_ACTIVE_FETCHES = 0
 
 _US_SESSION_CONTRACT = BinanceContract(
     symbol="",
@@ -142,11 +151,20 @@ class MarketAlertResult:
     lines: List[str] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class _CachedSeries:
+    """Cached closes plus the history range that produced them."""
+
+    bars: Tuple[HourlyClose, ...]
+    history_start: datetime
+    closed_hour: datetime
+
+
 class MarketAlertCache:
     """In-memory history cache keyed by market, symbol, source, and closed hour."""
 
     def __init__(self) -> None:
-        self._bars: Dict[Tuple[str, str, str, datetime], Tuple[HourlyClose, ...]] = {}
+        self._bars: Dict[Tuple[str, str, str, datetime], _CachedSeries] = {}
 
     def get(
         self,
@@ -154,9 +172,15 @@ class MarketAlertCache:
         symbol: str,
         source: str,
         closed_hour: datetime,
+        history_start: Optional[datetime] = None,
     ) -> Optional[Tuple[HourlyClose, ...]]:
-        """Return cached closes for one series, if present."""
-        return self._bars.get((market, symbol, source, _as_utc(closed_hour)))
+        """Return cached closes when they cover the requested history range."""
+        entry = self._bars.get((market, symbol, source, _as_utc(closed_hour)))
+        if entry is None:
+            return None
+        if history_start is not None and entry.history_start > _as_utc(history_start):
+            return None
+        return entry.bars
 
     def put(
         self,
@@ -165,9 +189,19 @@ class MarketAlertCache:
         source: str,
         closed_hour: datetime,
         bars: Sequence[HourlyClose],
+        history_start: Optional[datetime] = None,
     ) -> None:
-        """Store closes for one series and closed hour."""
-        self._bars[(market, symbol, source, _as_utc(closed_hour))] = tuple(bars)
+        """Store closes for one series, closed hour, and fetched history start."""
+        closed = _as_utc(closed_hour)
+        start = _as_utc(history_start) if history_start is not None else closed
+        existing = self._bars.get((market, symbol, source, closed))
+        if existing is not None and existing.history_start <= start:
+            return
+        self._bars[(market, symbol, source, closed)] = _CachedSeries(
+            bars=tuple(bars),
+            history_start=start,
+            closed_hour=closed,
+        )
 
 
 def load_market_alert_config(
@@ -445,7 +479,11 @@ def _fetch_series_map(
     pending_jobs: List[Tuple[str, str, str, str]] = []
 
     for market, tick, venue_symbol, source in jobs:
-        cached = cache.get(market, tick, source, window_end) if cache is not None else None
+        cached = (
+            cache.get(market, tick, source, window_end, history_start)
+            if cache is not None
+            else None
+        )
         if cached is not None:
             series_map[(market, tick, source)] = list(cached)
             continue
@@ -457,48 +495,54 @@ def _fetch_series_map(
     workers = max(1, settings.max_concurrency)
     timeout = max(0.0, settings.total_timeout_seconds)
     deadline = time.monotonic() + timeout
-    pool = ThreadPoolExecutor(max_workers=workers)
-    try:
-        future_map = {
-            pool.submit(
-                _fetch_one_series,
-                market,
-                tick,
-                venue_symbol,
-                source,
-                history_start,
-                window_end,
-                yahoo_fn,
-                binance_fn,
-            ): (market, tick, source)
-            for market, tick, venue_symbol, source in pending_jobs
-        }
-        pending = set(future_map)
-        while pending:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            done, pending = wait(pending, timeout=remaining, return_when=FIRST_COMPLETED)
-            if not done:
-                break
-            for future in done:
-                market, tick, source = future_map[future]
-                try:
-                    bars = future.result()
-                except Exception as exc:
-                    logger.error(
-                        "小时行情获取失败: tick=%s venue=%s symbols=%s reason=%s",
-                        tick,
-                        source,
-                        tick,
-                        str(exc) or exc.__class__.__name__,
-                    )
-                    bars = []
-                series_map[(market, tick, source)] = bars
-                if cache is not None and bars:
-                    cache.put(market, tick, source, window_end, bars)
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
+    stop_event = threading.Event()
+    future_map: Dict[Future[List[HourlyClose]], Tuple[str, str, str]] = {
+        _FETCH_EXECUTOR.submit(
+            _fetch_one_series,
+            market,
+            tick,
+            venue_symbol,
+            source,
+            history_start,
+            window_end,
+            yahoo_fn,
+            binance_fn,
+            yahoo_bars_fn is None,
+            binance_bars_fn is None,
+            deadline,
+            stop_event,
+            workers,
+        ): (market, tick, source)
+        for market, tick, venue_symbol, source in pending_jobs
+    }
+    pending = set(future_map)
+    while pending:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        done, pending = wait(pending, timeout=remaining, return_when=FIRST_COMPLETED)
+        if not done:
+            break
+        for future in done:
+            market, tick, source = future_map[future]
+            try:
+                bars = future.result()
+            except Exception as exc:
+                logger.error(
+                    "小时行情获取失败: tick=%s venue=%s symbols=%s reason=%s",
+                    tick,
+                    source,
+                    tick,
+                    str(exc) or exc.__class__.__name__,
+                )
+                bars = []
+            series_map[(market, tick, source)] = bars
+            if cache is not None and bars:
+                cache.put(market, tick, source, window_end, bars, history_start)
+    if pending:
+        stop_event.set()
+        for future in pending:
+            future.cancel()
     return series_map
 
 
@@ -511,10 +555,31 @@ def _fetch_one_series(
     window_end: datetime,
     yahoo_fn: YahooBarsFn,
     binance_fn: BinanceBarsFn,
+    use_default_yahoo: bool,
+    use_default_binance: bool,
+    deadline: float,
+    stop_event: threading.Event,
+    max_concurrency: int,
 ) -> List[HourlyClose]:
+    if not _acquire_fetch_slot(max_concurrency, deadline, stop_event):
+        return []
     try:
+        remaining = deadline - time.monotonic()
+        if stop_event.is_set() or remaining <= 0:
+            return []
         if source == YAHOO_SOURCE:
-            raw_yahoo = list(yahoo_fn(tick, history_start, window_end) or [])
+            if use_default_yahoo:
+                raw_yahoo = list(
+                    _default_yahoo_bars(
+                        tick,
+                        history_start,
+                        window_end,
+                        timeout=remaining,
+                    )
+                    or []
+                )
+            else:
+                raw_yahoo = list(yahoo_fn(tick, history_start, window_end) or [])
             closes = [
                 HourlyClose(
                     close_time=_as_utc(bar.close_time),
@@ -525,7 +590,18 @@ def _fetch_one_series(
                 if _keep_yahoo_hour(market, bar.close_time)
             ]
         else:
-            raw_binance = list(binance_fn(venue_symbol, history_start, window_end) or [])
+            if use_default_binance:
+                raw_binance = list(
+                    _default_binance_bars(
+                        venue_symbol,
+                        history_start,
+                        window_end,
+                        timeout=remaining,
+                    )
+                    or []
+                )
+            else:
+                raw_binance = list(binance_fn(venue_symbol, history_start, window_end) or [])
             closes = [
                 HourlyClose(
                     close_time=_as_utc(bar.close_time),
@@ -546,6 +622,36 @@ def _fetch_one_series(
             str(exc) or exc.__class__.__name__,
         )
         return []
+    finally:
+        _release_fetch_slot()
+
+
+def _acquire_fetch_slot(
+    max_concurrency: int,
+    deadline: float,
+    stop_event: threading.Event,
+) -> bool:
+    global _ACTIVE_FETCHES
+    limit = max(1, max_concurrency)
+    with _FETCH_SLOT_COND:
+        while _ACTIVE_FETCHES >= limit:
+            if stop_event.is_set():
+                return False
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            _FETCH_SLOT_COND.wait(timeout=min(0.05, remaining))
+        if stop_event.is_set() or deadline - time.monotonic() <= 0:
+            return False
+        _ACTIVE_FETCHES += 1
+        return True
+
+
+def _release_fetch_slot() -> None:
+    global _ACTIVE_FETCHES
+    with _FETCH_SLOT_COND:
+        _ACTIVE_FETCHES = max(0, _ACTIVE_FETCHES - 1)
+        _FETCH_SLOT_COND.notify_all()
 
 
 def _keep_yahoo_hour(market: str, close_time: datetime) -> bool:
@@ -583,14 +689,37 @@ def _session_tick_for_market(market: str, tick: str = "") -> str:
     return tick or "NVDA"
 
 
-def _default_yahoo_bars(tick: str, start: datetime, end: datetime) -> Sequence[YahooHourlyBar]:
-    return fetch_yahoo_hourly_bars(tick, start, end, lookback=timedelta(0))
+def _default_yahoo_bars(
+    tick: str,
+    start: datetime,
+    end: datetime,
+    timeout: Optional[float] = None,
+) -> Sequence[YahooHourlyBar]:
+    request_timeout = YAHOO_DEFAULT_TIMEOUT_SECONDS
+    if timeout is not None:
+        request_timeout = max(0.1, min(YAHOO_DEFAULT_TIMEOUT_SECONDS, timeout))
+    retries = 1 if timeout is not None and timeout < YAHOO_DEFAULT_TIMEOUT_SECONDS else 3
+    return fetch_yahoo_hourly_bars(
+        tick,
+        start,
+        end,
+        lookback=timedelta(0),
+        timeout=request_timeout,
+        max_retries=retries,
+    )
 
 
 def _default_binance_bars(
-    symbol: str, start: datetime, end: datetime
+    symbol: str,
+    start: datetime,
+    end: datetime,
+    timeout: Optional[float] = None,
 ) -> Sequence[BinanceHourlyBar]:
-    client = BinancePerpHourlyClient()
+    request_timeout = BINANCE_DEFAULT_TIMEOUT_SECONDS
+    if timeout is not None:
+        request_timeout = max(0.1, min(BINANCE_DEFAULT_TIMEOUT_SECONDS, timeout))
+    retries = 1 if timeout is not None and timeout < BINANCE_DEFAULT_TIMEOUT_SECONDS else 3
+    client = BinancePerpHourlyClient(timeout=request_timeout, max_retries=retries)
     try:
         return client.fetch_hourly_klines(symbol, start, end)
     except Exception as exc:
