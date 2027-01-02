@@ -301,14 +301,16 @@ class LLMAnalyzer:
         Returns:
             结构化分析结果列表
         """
+        self._last_used_model = None
+        self.last_failed_batch_count = 0
+        self.last_invalid_sources = []
+
         if not items:
             self.logger.info("没有内容需要分析")
             return []
 
         items = sort_content_items_oldest_first(items)
         self._cached_system_prompt = None
-        self.last_failed_batch_count = 0
-        self.last_invalid_sources = []
 
         try:
             market_snapshot: Optional[MarketSnapshot] = None

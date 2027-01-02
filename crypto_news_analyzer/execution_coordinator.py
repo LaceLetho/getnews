@@ -1245,6 +1245,7 @@ class MainController:
         }
 
         try:
+            self._reset_analyzer_run_state()
             if preloaded_content_items is not None:
                 all_content_items = preloaded_content_items
                 self.logger.info(f"使用预加载内容项进行分析，共 {len(all_content_items)} 个")
@@ -1379,6 +1380,13 @@ class MainController:
             except Exception:
                 pass
         return 24
+
+    def _reset_analyzer_run_state(self) -> None:
+        """Clear per-run analyzer attribution so a later task cannot reuse fallback state."""
+        if self.llm_analyzer is None:
+            return
+        if hasattr(self.llm_analyzer, "_last_used_model"):
+            self.llm_analyzer._last_used_model = None
 
     def _analyzer_failed_batch_count(self) -> int:
         """Return the last analysis failed-batch count when the analyzer exposes it."""

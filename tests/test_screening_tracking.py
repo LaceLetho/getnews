@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 from unittest.mock import Mock, patch
 
 from crypto_news_analyzer.analyzers.llm_analyzer import LLMAnalyzer
@@ -545,3 +546,99 @@ def test_url_list_resolution_still_returns_urls_for_legacy_callers() -> None:
         "https://example.com/news/1",
         "https://example.com/news/3",
     ]
+
+
+def test_postgres_screening_run_insert_casts_json_columns(tmp_path: Path) -> None:
+    manager = DataManager(StorageConfig(database_path=str(tmp_path / "jsonb.db")))
+    captured: Dict[str, Any] = {}
+
+    @contextmanager
+    def fake_connection() -> Iterator[Mock]:
+        conn = Mock()
+        cursor = Mock()
+        conn.cursor.return_value = cursor
+
+        def execute(sql: str, params: Any = None) -> None:
+            captured["sql"] = sql
+            captured["params"] = params
+
+        cursor.execute.side_effect = execute
+        yield conn
+
+    try:
+        manager.backend = "postgres"
+        manager._get_connection = fake_connection  # type: ignore[method-assign]
+        manager.save_screening_run(
+            {
+                "id": "pg-run",
+                "time_window_hours": 6,
+                "model": "deepseek-chat",
+                "watchlist_version": 1,
+                "watchlist_snapshot": {"version": 1, "items": []},
+                "template_summary": {"sha256": "abc"},
+                "market_alerts": None,
+                "input_ids": ["item-1"],
+                "events": [{"title": "事件", "source_ids": ["item-1"]}],
+                "invalid_sources": [],
+                "failed_batch_count": 0,
+                "input_count": 1,
+                "event_count": 1,
+                "compression_rate": 0.0,
+                "source_coverage": 1.0,
+                "complete": True,
+                "counted_as_evaluation": True,
+            }
+        )
+    finally:
+        manager.backend = "sqlite"
+        manager.close()
+
+    sql = captured["sql"]
+    assert sql.count("%s::jsonb") == 5
+    assert "INSERT INTO screening_runs" in sql
+
+
+def test_analyze_content_batch_resets_previous_fallback_model(tmp_path: Path) -> None:
+    prompt_path = tmp_path / "analysis_prompt.md"
+    prompt_path.write_text("# Role\nStatic contract only.\n", encoding="utf-8")
+    analyzer = LLMAnalyzer(
+        mock_mode=False,
+        batch_size=2,
+        market_summary_enabled=False,
+        analysis_prompt_path=str(prompt_path),
+    )
+    analyzer.client = Mock()
+    analyzer._log_final_prompt = Mock()
+    analyzer._log_llm_response = Mock()
+    analyzer._last_used_model = "kimi (主模型) -> grok (备用模型)"
+    analyzer.structured_output_manager.force_structured_response = Mock(
+        return_value=IndexedBatchAnalysisResult(results=[])
+    )
+
+    analyzer.analyze_content_batch([_content_item("item-1", "后续主模型任务")])
+
+    assert analyzer._last_used_model != "kimi (主模型) -> grok (备用模型)"
+    assert "备用模型" not in analyzer.get_model_info()
+
+
+def test_analysis_stage_does_not_reuse_previous_fallback_model(tmp_path: Path) -> None:
+    controller = _controller_with_store(tmp_path)
+    items = [_content_item("item-1", "第一条")]
+    controller.content_repository.get_recent_content_items.return_value = items
+    controller.llm_analyzer._last_used_model = "kimi (主模型) -> grok (备用模型)"
+    controller.llm_analyzer.get_model_info.side_effect = (
+        lambda: controller.llm_analyzer._last_used_model or "deepseek-chat"
+    )
+    controller.llm_analyzer.analyze_content_batch.return_value = [
+        _event("仍应成功", ["https://example.com/item-1"], source_item_ids=["item-1"])
+    ]
+    try:
+        with patch(
+            "crypto_news_analyzer.execution_coordinator.detect_market_alerts",
+            return_value=None,
+        ):
+            result = controller._execute_analysis_stage(items)
+        stored = controller.data_manager.get_screening_run(result["screening_run_id"])
+        assert stored["model"] == "deepseek-chat"
+    finally:
+        controller.data_manager.close()

@@ -791,15 +791,22 @@ class DataManager:
         with self._lock:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
+                json_placeholder = "?::jsonb" if self.backend == "postgres" else "?"
                 cursor.execute(
-                    self._sql("""
+                    self._sql(f"""
                         INSERT INTO screening_runs (
                             id, time_window_hours, model, watchlist_version,
                             watchlist_snapshot, template_summary, market_alerts,
                             input_ids, events, invalid_sources, failed_batch_count,
                             input_count, event_count, compression_rate, source_coverage,
                             complete, counted_as_evaluation
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (
+                            ?, ?, ?, ?,
+                            {json_placeholder}, {json_placeholder}, ?,
+                            {json_placeholder}, {json_placeholder}, {json_placeholder}, ?,
+                            ?, ?, ?, ?,
+                            ?, ?
+                        )
                     """),
                     (
                         payload["id"],
