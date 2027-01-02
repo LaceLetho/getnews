@@ -13,7 +13,7 @@ import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -28,6 +28,15 @@ from ..models import ContentItem, CrawlStatus, StorageConfig
 from ..domain.models import ACTIVE_INGESTION_JOB_STATUSES, DataSource
 from ..utils.logging import get_log_manager
 from ..utils.errors import StorageError, UnsupportedBackendError
+from ..watchlist import (
+    WATCHLIST_DOCUMENT_ID,
+    WatchlistConflictError,
+    WatchlistDocument,
+    WatchlistItemInput,
+    default_watchlist_items,
+    document_from_payload,
+    validate_watchlist_items,
+)
 from .postgres_connection import connect_postgres_with_retry
 
 logger = get_log_manager().get_logger(__name__)
@@ -421,11 +430,27 @@ class DataManager:
                         updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
                     )
                 """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS watchlist (
+                        id TEXT PRIMARY KEY,
+                        version INTEGER NOT NULL,
+                        payload JSONB NOT NULL,
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
             else:
                 cursor.execute("""
                     CREATE TABLE IF NOT EXISTS prompt_documents (
                         name TEXT PRIMARY KEY,
                         body TEXT NOT NULL,
+                        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS watchlist (
+                        id TEXT PRIMARY KEY,
+                        version INTEGER NOT NULL,
+                        payload TEXT NOT NULL,
                         updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
                     )
                 """)
@@ -543,6 +568,148 @@ class DataManager:
                     (name, body),
                 )
                 conn.commit()
+
+    def get_watchlist(self) -> WatchlistDocument:
+        """Return the versioned watchlist, initializing defaults only when missing."""
+        with self._lock:
+            with self._get_connection() as conn:
+                document = self._load_or_initialize_watchlist(conn)
+                conn.commit()
+                return document
+
+    def save_watchlist(
+        self,
+        expected_version: int,
+        items: Sequence[WatchlistItemInput],
+    ) -> WatchlistDocument:
+        """Atomically replace the watchlist when the caller still holds the current version.
+
+        Args:
+            expected_version: Version last read by the caller.
+            items: Replacement items. An empty list clears the watchlist.
+
+        Returns:
+            The saved document with an incremented version.
+
+        Raises:
+            WatchlistValidationError: If any item is invalid.
+            WatchlistConflictError: If the stored version is newer than expected_version.
+        """
+        validated_items = validate_watchlist_items(items)
+        payload = json.dumps(
+            {"items": [item.to_dict() for item in validated_items]},
+            ensure_ascii=False,
+        )
+        conflict_version: Optional[int] = None
+        saved_document: Optional[WatchlistDocument] = None
+
+        with self._lock:
+            with self._get_connection() as conn:
+                current = self._load_or_initialize_watchlist(conn)
+                if current.version != expected_version:
+                    conflict_version = current.version
+                    conn.rollback()
+                else:
+                    cursor = conn.cursor()
+                    next_version = expected_version + 1
+                    if self.backend == "postgres":
+                        cursor.execute(
+                            """
+                            UPDATE watchlist
+                            SET version = %s,
+                                payload = %s::jsonb,
+                                updated_at = CURRENT_TIMESTAMP
+                            WHERE id = %s AND version = %s
+                            """,
+                            (
+                                next_version,
+                                payload,
+                                WATCHLIST_DOCUMENT_ID,
+                                expected_version,
+                            ),
+                        )
+                    else:
+                        cursor.execute(
+                            """
+                            UPDATE watchlist
+                            SET version = ?,
+                                payload = ?,
+                                updated_at = CURRENT_TIMESTAMP
+                            WHERE id = ? AND version = ?
+                            """,
+                            (
+                                next_version,
+                                payload,
+                                WATCHLIST_DOCUMENT_ID,
+                                expected_version,
+                            ),
+                        )
+                    if cursor.rowcount != 1:
+                        latest = self._read_watchlist_row(conn)
+                        conflict_version = latest.version if latest is not None else None
+                        conn.rollback()
+                    else:
+                        conn.commit()
+                        saved_document = WatchlistDocument(
+                            version=next_version,
+                            items=validated_items,
+                        )
+
+        if conflict_version is not None or saved_document is None:
+            raise WatchlistConflictError(conflict_version)
+        return saved_document
+
+    def _load_or_initialize_watchlist(self, conn: Any) -> WatchlistDocument:
+        """Load the watchlist row, inserting defaults only when the record is absent."""
+        existing = self._read_watchlist_row(conn)
+        if existing is not None:
+            return existing
+
+        payload = json.dumps(
+            {"items": [item.to_dict() for item in default_watchlist_items()]},
+            ensure_ascii=False,
+        )
+        cursor = conn.cursor()
+        if self.backend == "postgres":
+            cursor.execute(
+                """
+                INSERT INTO watchlist (id, version, payload, updated_at)
+                VALUES (%s, %s, %s::jsonb, CURRENT_TIMESTAMP)
+                ON CONFLICT (id) DO NOTHING
+                """,
+                (WATCHLIST_DOCUMENT_ID, 1, payload),
+            )
+        else:
+            cursor.execute(
+                """
+                INSERT OR IGNORE INTO watchlist (id, version, payload, updated_at)
+                VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+                """,
+                (WATCHLIST_DOCUMENT_ID, 1, payload),
+            )
+
+        initialized = self._read_watchlist_row(conn)
+        if initialized is None:
+            raise StorageError(
+                "Watchlist initialization failed",
+                operation="watchlist_initialization",
+            )
+        return initialized
+
+    def _read_watchlist_row(self, conn: Any) -> Optional[WatchlistDocument]:
+        cursor = conn.cursor()
+        cursor.execute(
+            self._sql("SELECT version, payload FROM watchlist WHERE id = ?"),
+            (WATCHLIST_DOCUMENT_ID,),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            return None
+
+        payload = row["payload"]
+        if isinstance(payload, str):
+            payload = json.loads(payload)
+        return document_from_payload(row["version"], payload)
 
     @contextmanager
     def _get_connection(self):
