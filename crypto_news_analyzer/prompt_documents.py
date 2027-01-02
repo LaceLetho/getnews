@@ -33,7 +33,7 @@ NEW_SCREENING_CONTRACT = """# Screening Contract
 优先剔除明确噪音、合并重复报道，并保留有事实支持的潜在重要进展。
 用户提示词中的新闻观察名单用于重点关注，不是排除条件。名单外但有事实支持的重要进展仍应保留。
 用户提示词中的 Market Alerts 只可提高相关消息的优先级，不得据此推断新闻与价格变动之间的因果关系。
-输出 JSON 时保留 time、category、title、body、source、tick。不要输出评分字段。
+输出 JSON 时保留 category、title、body、source、tick。不要输出评分字段，也不要输出 time。
 `source` 填写消息编号列表，`tick` 填写关联代码。
 """
 _WATCHLIST_HEADING = re.compile(r"^#\s*科技股观察名单\s*$", re.MULTILINE)

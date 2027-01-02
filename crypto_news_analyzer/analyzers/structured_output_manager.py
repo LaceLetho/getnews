@@ -6,6 +6,8 @@
 
 import json
 import logging
+from datetime import datetime
+from email.utils import format_datetime
 from typing import Dict, Any, List, Optional, Sequence, Union
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +25,7 @@ from ..utils.llm_logging import (
     stringify_request_payload,
     stringify_response_payload,
 )
+from ..utils.timezone_utils import convert_to_utc8
 
 logger = logging.getLogger(__name__)
 
@@ -297,7 +300,10 @@ class MessageSourceList:
 class IndexedAnalysisResult(BaseModel):
     """批量分析时模型返回的结果。source 是消息编号列表，还不是 URL。"""
 
-    time: str = Field(..., description="RFC 2822 timestamp")
+    time: Optional[str] = Field(
+        default=None,
+        description="Filled from the earliest source publish time after resolution",
+    )
     category: str = Field(..., description="Event category")
     surprise_score: Optional[int] = Field(
         default=None, description="Ignored historical score field"
@@ -344,7 +350,16 @@ class IndexedAnalysisResult(BaseModel):
 
         return normalized
 
-    @field_validator("time", "category", "title", "body")
+    @field_validator("time")
+    @classmethod
+    def strip_optional_time(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        if not isinstance(value, str) or not value.strip():
+            return None
+        return value.strip()
+
+    @field_validator("category", "title", "body")
     @classmethod
     def strip_required_text(cls, value: str) -> str:
         if not isinstance(value, str) or not value.strip():
@@ -390,6 +405,7 @@ def resolve_indexed_analysis_results(
     for result in results:
         resolved_urls: List[str] = []
         resolved_ids: List[str] = []
+        resolved_times: List[datetime] = []
         result_invalid: List[Any] = []
         for ref in _collect_source_refs(result):
             matches = _resolve_source_ref_items(ref, item_by_number, items_by_url)
@@ -401,10 +417,13 @@ def resolve_indexed_analysis_results(
             for match in matches:
                 url = match["url"]
                 item_id = match["id"]
+                publish_time = match.get("publish_time")
                 if url and url not in resolved_urls:
                     resolved_urls.append(url)
                 if item_id and item_id not in resolved_ids:
                     resolved_ids.append(item_id)
+                if isinstance(publish_time, datetime):
+                    resolved_times.append(publish_time)
 
         if not resolved_urls:
             logger.warning(
@@ -414,9 +433,20 @@ def resolve_indexed_analysis_results(
             )
             continue
 
+        resolved_time = _format_earliest_publish_time(resolved_times) or getattr(
+            result, "time", None
+        )
+        if not resolved_time:
+            logger.warning(
+                "丢弃无法回填报道时间的分析结果: source=%s title=%s",
+                result.source,
+                result.title,
+            )
+            continue
+
         resolved.append(
             StructuredAnalysisResult(
-                time=result.time,
+                time=resolved_time,
                 category=result.category,
                 surprise_score=result.surprise_score,
                 title=result.title,
@@ -448,18 +478,30 @@ def _normalize_batch_sources(sources: Sequence[Any]) -> List[Dict[str, Any]]:
     for index, source in enumerate(sources, start=1):
         if isinstance(source, str):
             url = source.strip()
-            batch_items.append({"index": index, "id": None, "url": url or None})
+            batch_items.append(
+                {"index": index, "id": None, "url": url or None, "publish_time": None}
+            )
             continue
         raw_url = getattr(source, "url", None)
         item_id = getattr(source, "id", None)
+        publish_time = getattr(source, "publish_time", None)
         batch_items.append(
             {
                 "index": index,
                 "id": item_id if isinstance(item_id, str) and item_id else None,
                 "url": raw_url.strip() if isinstance(raw_url, str) and raw_url.strip() else None,
+                "publish_time": publish_time if isinstance(publish_time, datetime) else None,
             }
         )
     return batch_items
+
+
+def _format_earliest_publish_time(publish_times: Sequence[datetime]) -> Optional[str]:
+    """把来源发布时间收成与提示词一致的东八区 RFC 2822 字符串。"""
+    if not publish_times:
+        return None
+    earliest = min(convert_to_utc8(value) for value in publish_times)
+    return format_datetime(earliest)
 
 
 def _resolve_source_ref_items(
@@ -1426,7 +1468,6 @@ class StructuredOutputManager:
 {
     "results": [
         {
-            "time": "RFC 2822 格式时间",
             "category": "根据上文[Category Definitions]分类，如：Stock、Whale、TraderView、MacroLiquidity、BlackSwan",
             "title": "标题",
             "body": "正文",
@@ -1442,7 +1483,6 @@ class StructuredOutputManager:
             return """
 你必须返回一个JSON对象，格式如下：
 {
-    "time": "RFC 2822 格式时间",
     "category": "根据上文[Category Definitions]分类，如：Stock、Whale、TraderView、MacroLiquidity、BlackSwan",
     "title": "标题",
     "body": "正文",

@@ -24,18 +24,31 @@ URLS = [
 ]
 
 
-def _indexed_result(source, title="标题", tick=None) -> IndexedAnalysisResult:
+def _indexed_result(source, title="标题", tick=None, time="Mon, 01 Jan 2024 12:00:00 +0000"):
     payload = {
-        "time": "Mon, 01 Jan 2024 12:00:00 +0000",
         "category": "Whale",
         "surprise_score": 80,
         "title": title,
         "body": "正文",
         "source": source,
     }
+    if time is not None:
+        payload["time"] = time
     if tick is not None:
         payload["tick"] = tick
     return IndexedAnalysisResult(**payload)
+
+
+def _content_item(index: int, publish_time: datetime) -> ContentItem:
+    return ContentItem(
+        id=f"item-{index}",
+        title=f"标题 {index}",
+        content=f"内容 {index}",
+        url=URLS[index - 1],
+        publish_time=publish_time,
+        source_name="测试源",
+        source_type="rss",
+    )
 
 
 def test_source_schema_exposed_to_model_is_message_number_list():
@@ -46,6 +59,108 @@ def test_source_schema_exposed_to_model_is_message_number_list():
     assert source_schema["items"]["type"] == "integer"
     assert "related_sources" not in schema["properties"]
     assert "tick" in schema["properties"]
+    assert "time" not in schema.get("required", [])
+
+
+def test_indexed_result_accepts_payload_without_time():
+    result = _indexed_result(source=[1, 3], time=None)
+
+    assert result.time is None
+    assert result.source == [1, 3]
+
+
+def test_malformed_batch_payload_without_time_parses():
+    manager = StructuredOutputManager()
+    parsed = manager.handle_malformed_response(
+        json.dumps(
+            {
+                "results": [
+                    {
+                        "category": "Whale",
+                        "title": "标题",
+                        "body": "正文",
+                        "source": [1, 3],
+                        "tick": ["ETH"],
+                    }
+                ]
+            }
+        ),
+        batch_mode=True,
+    )
+
+    assert isinstance(parsed, IndexedBatchAnalysisResult)
+    assert parsed.results[0].time is None
+    assert parsed.results[0].source == [1, 3]
+
+
+def test_resolve_fills_earliest_source_publish_time():
+    items = [
+        _content_item(1, datetime(2024, 1, 1, 4, 0)),
+        _content_item(2, datetime(2024, 1, 1, 6, 0)),
+        _content_item(3, datetime(2024, 1, 1, 2, 0)),
+    ]
+
+    resolved = resolve_indexed_analysis_results(
+        [_indexed_result(source=[1, 3], time=None)],
+        items,
+    )
+
+    assert len(resolved) == 1
+    assert resolved[0].time == "Mon, 01 Jan 2024 10:00:00 +0800"
+    assert resolved[0].source == [
+        "https://example.com/news/1",
+        "https://example.com/news/3",
+    ]
+
+
+def test_resolve_overwrites_model_time_with_earliest_source_time():
+    items = [
+        _content_item(1, datetime(2024, 1, 1, 4, 0)),
+        _content_item(2, datetime(2024, 1, 1, 1, 30)),
+        _content_item(3, datetime(2024, 1, 1, 2, 0)),
+    ]
+
+    resolved = resolve_indexed_analysis_results(
+        [_indexed_result(source=[1, 2], time="Mon, 01 Jan 2024 23:00:00 +0000")],
+        items,
+    )
+
+    assert resolved[0].time == "Mon, 01 Jan 2024 09:30:00 +0800"
+
+
+def test_batch_analysis_fills_time_from_source_items():
+    analyzer = LLMAnalyzer(mock_mode=False, batch_size=10)
+    analyzer.client = Mock()
+    analyzer._log_final_prompt = Mock()
+    analyzer._log_llm_response = Mock()
+    items = [
+        _content_item(1, datetime(2024, 1, 1, 4, 0)),
+        _content_item(2, datetime(2024, 1, 1, 1, 0)),
+        _content_item(3, datetime(2024, 1, 1, 3, 0)),
+    ]
+    analyzer.structured_output_manager.force_structured_response = Mock(
+        return_value=IndexedBatchAnalysisResult(results=[_indexed_result(source=[3, 2], time=None)])
+    )
+
+    results = analyzer._analyze_batch_with_structured_output(
+        items=items,
+        system_prompt="system prompt",
+        market_snapshot=MarketSnapshot(
+            content="市场快照",
+            timestamp=datetime(2024, 1, 1, 10, 0),
+            source="mock",
+            quality_score=0.9,
+            is_valid=True,
+        ),
+        historical_titles=[],
+    )
+
+    assert len(results) == 1
+    assert results[0].time == "Mon, 01 Jan 2024 09:00:00 +0800"
+    assert results[0].source == [
+        "https://example.com/news/3",
+        "https://example.com/news/2",
+    ]
 
 
 def test_resolve_message_numbers_to_input_urls():

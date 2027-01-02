@@ -68,32 +68,15 @@
   - 收录机构暴雷、交易所暂停提现、被盗或跨链桥损失高于 5000 万美元、主要稳定币或映射代币脱锚、战争风险陡升。
 
 # Output Format
-只输出一个 JSON Object：
+只输出一个合法的紧凑 JSON 对象（Minified JSON）。
 
-```json
-{
-  "results": [
-    {
-      "time": "RFC 2822 格式时间,请填写最早的报道时间",
-      "category": "Category Definitions 中的类别键，如 Stock、Whale、TraderView、MacroLiquidity、BlackSwan",
-      "title": "中文标题",
-      "body": "中文正文，纯文本",
-      "source": [1],
-      "tick": ["NVDA","BTC"]
-    }
-  ]
-}
-```
+输出示例：
+{"results":[{"category":"Stock","title":"中文标题","body":"中文正文","source":[1,3],"tick":["NVDA","BTC"]}]}
 
-`source` 填写这条结果对应的全部消息编号。`--- 消息 1 ---` 对应 `1`。只有一条就写 `[1]`，合并了多条就写成 `[1, 3]`。不要输出 URL。用 web_search 检索到的新链接不要写入 `source`。
-`tick` 填写与本条消息强关联的股票或虚拟币代码。
+字段要求：
+- category：Category Definitions 中的类别键。
+- source：对应的全部原始消息编号。"--- 消息 1 ---" 对应 "1"。不输出 URL，不包含 web_search 检索到的新链接。
+- tick：与本条消息强关联的股票或虚拟币代码。
 
 无结果时输出：
-
-```json
-{
-  "results": []
-}
-```
-
-输出必须是纯文本 JSON，不包含 HTML、XML 或 `<grok:render>` 一类标记。
+{"results":[]}

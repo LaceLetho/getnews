@@ -482,7 +482,7 @@ class TestStructuredOutputManager:
         manager = StructuredOutputManager()
         instruction = manager._build_json_instruction(batch_mode=False)
 
-        assert "time" in instruction
+        assert "time" not in instruction
         assert "category" in instruction
         assert "surprise_score" not in instruction
         assert "title" in instruction
