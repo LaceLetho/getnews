@@ -396,7 +396,8 @@ def test_analysis_stage_keeps_low_historical_scores_without_threshold(tmp_path: 
         ):
             result = controller._execute_analysis_stage(items)
         assert result["success"] is True
-        assert "item-1" in result["analysis_results"]
+        assert result["analysis_results"]
+        assert result["analysis_results"][0].title == "低分旧结果"
     finally:
         controller.data_manager.close()
 

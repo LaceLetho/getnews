@@ -28,6 +28,7 @@ from ..models import ContentItem, CrawlStatus, StorageConfig
 from ..domain.models import ACTIVE_INGESTION_JOB_STATUSES, DataSource
 from ..utils.logging import get_log_manager
 from ..utils.errors import StorageError, UnsupportedBackendError
+from ..screening import summarize_evaluation_runs
 from ..watchlist import (
     WATCHLIST_DOCUMENT_ID,
     WatchlistConflictError,
@@ -438,6 +439,28 @@ class DataManager:
                         updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
                     )
                 """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS screening_runs (
+                        id TEXT PRIMARY KEY,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        time_window_hours INTEGER,
+                        model TEXT,
+                        watchlist_version INTEGER,
+                        watchlist_snapshot JSONB NOT NULL,
+                        template_summary JSONB NOT NULL,
+                        market_alerts TEXT,
+                        input_ids JSONB NOT NULL,
+                        events JSONB NOT NULL,
+                        invalid_sources JSONB NOT NULL,
+                        failed_batch_count INTEGER NOT NULL,
+                        input_count INTEGER NOT NULL,
+                        event_count INTEGER NOT NULL,
+                        compression_rate DOUBLE PRECISION,
+                        source_coverage DOUBLE PRECISION,
+                        complete BOOLEAN NOT NULL,
+                        counted_as_evaluation BOOLEAN NOT NULL
+                    )
+                """)
             else:
                 cursor.execute("""
                     CREATE TABLE IF NOT EXISTS prompt_documents (
@@ -452,6 +475,28 @@ class DataManager:
                         version INTEGER NOT NULL,
                         payload TEXT NOT NULL,
                         updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS screening_runs (
+                        id TEXT PRIMARY KEY,
+                        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        time_window_hours INTEGER,
+                        model TEXT,
+                        watchlist_version INTEGER,
+                        watchlist_snapshot TEXT NOT NULL,
+                        template_summary TEXT NOT NULL,
+                        market_alerts TEXT,
+                        input_ids TEXT NOT NULL,
+                        events TEXT NOT NULL,
+                        invalid_sources TEXT NOT NULL,
+                        failed_batch_count INTEGER NOT NULL,
+                        input_count INTEGER NOT NULL,
+                        event_count INTEGER NOT NULL,
+                        compression_rate REAL,
+                        source_coverage REAL,
+                        complete INTEGER NOT NULL,
+                        counted_as_evaluation INTEGER NOT NULL
                     )
                 """)
 
@@ -710,6 +755,197 @@ class DataManager:
         if isinstance(payload, str):
             payload = json.loads(payload)
         return document_from_payload(row["version"], payload)
+
+    def save_screening_run(self, record: Dict[str, Any]) -> str:
+        """Persist one screening-run record without news bodies.
+
+        Args:
+            record: Screening-run fields, including a unique ``id``.
+
+        Returns:
+            The stored run ID.
+        """
+        run_id = str(record.get("id") or "").strip()
+        if not run_id:
+            raise StorageError("screening run id is required", operation="screening_run_save")
+
+        payload = {
+            "id": run_id,
+            "time_window_hours": record.get("time_window_hours"),
+            "model": record.get("model"),
+            "watchlist_version": record.get("watchlist_version"),
+            "watchlist_snapshot": record.get("watchlist_snapshot") or {},
+            "template_summary": record.get("template_summary") or {},
+            "market_alerts": record.get("market_alerts"),
+            "input_ids": list(record.get("input_ids") or []),
+            "events": list(record.get("events") or []),
+            "invalid_sources": list(record.get("invalid_sources") or []),
+            "failed_batch_count": int(record.get("failed_batch_count") or 0),
+            "input_count": int(record.get("input_count") or 0),
+            "event_count": int(record.get("event_count") or 0),
+            "compression_rate": record.get("compression_rate"),
+            "source_coverage": record.get("source_coverage"),
+            "complete": bool(record.get("complete")),
+            "counted_as_evaluation": bool(record.get("counted_as_evaluation")),
+        }
+        with self._lock:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    self._sql("""
+                        INSERT INTO screening_runs (
+                            id, time_window_hours, model, watchlist_version,
+                            watchlist_snapshot, template_summary, market_alerts,
+                            input_ids, events, invalid_sources, failed_batch_count,
+                            input_count, event_count, compression_rate, source_coverage,
+                            complete, counted_as_evaluation
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """),
+                    (
+                        payload["id"],
+                        payload["time_window_hours"],
+                        payload["model"],
+                        payload["watchlist_version"],
+                        json.dumps(payload["watchlist_snapshot"], ensure_ascii=False),
+                        json.dumps(payload["template_summary"], ensure_ascii=False),
+                        payload["market_alerts"],
+                        json.dumps(payload["input_ids"], ensure_ascii=False),
+                        json.dumps(payload["events"], ensure_ascii=False),
+                        json.dumps(payload["invalid_sources"], ensure_ascii=False),
+                        payload["failed_batch_count"],
+                        payload["input_count"],
+                        payload["event_count"],
+                        payload["compression_rate"],
+                        payload["source_coverage"],
+                        (
+                            payload["complete"]
+                            if self.backend == "postgres"
+                            else (1 if payload["complete"] else 0)
+                        ),
+                        (
+                            payload["counted_as_evaluation"]
+                            if self.backend == "postgres"
+                            else (1 if payload["counted_as_evaluation"] else 0)
+                        ),
+                    ),
+                )
+                conn.commit()
+        return run_id
+
+    def get_screening_run(self, run_id: str) -> Optional[Dict[str, Any]]:
+        """Return one screening-run record by ID."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                self._sql("SELECT * FROM screening_runs WHERE id = ?"),
+                (run_id,),
+            )
+            row = cursor.fetchone()
+        if row is None:
+            return None
+        return self._screening_run_from_row(row)
+
+    def review_screening_run(self, run_id: str) -> Optional[Dict[str, Any]]:
+        """Review original sources and screening results for one run ID.
+
+        News bodies are loaded from ``content_items`` at review time and are not
+        copied into the screening-run record.
+        """
+        run = self.get_screening_run(run_id)
+        if run is None:
+            return None
+        sources = self._load_screening_review_sources(run.get("input_ids") or [])
+        return {
+            "run_id": run_id,
+            "sources": sources,
+            "events": list(run.get("events") or []),
+            "invalid_sources": list(run.get("invalid_sources") or []),
+            "compression_rate": run.get("compression_rate"),
+            "source_coverage": run.get("source_coverage"),
+            "complete": run.get("complete"),
+            "counted_as_evaluation": run.get("counted_as_evaluation"),
+        }
+
+    def list_screening_runs(self) -> List[Dict[str, Any]]:
+        """Return stored screening runs, newest first."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM screening_runs ORDER BY created_at DESC")
+            rows = cursor.fetchall()
+        return [self._screening_run_from_row(row) for row in rows]
+
+    def summarize_screening_evaluations(self) -> Dict[str, Any]:
+        """Average compression and coverage over complete evaluation runs only."""
+        return summarize_evaluation_runs(self.list_screening_runs())
+
+    def _screening_run_from_row(self, row: Any) -> Dict[str, Any]:
+        """Convert a screening_runs row into a plain dictionary."""
+        return {
+            "id": row["id"],
+            "created_at": row["created_at"],
+            "time_window_hours": row["time_window_hours"],
+            "model": row["model"],
+            "watchlist_version": row["watchlist_version"],
+            "watchlist_snapshot": self._decode_json_field(row["watchlist_snapshot"], {}),
+            "template_summary": self._decode_json_field(row["template_summary"], {}),
+            "market_alerts": row["market_alerts"],
+            "input_ids": self._decode_json_field(row["input_ids"], []),
+            "events": self._decode_json_field(row["events"], []),
+            "invalid_sources": self._decode_json_field(row["invalid_sources"], []),
+            "failed_batch_count": row["failed_batch_count"],
+            "input_count": row["input_count"],
+            "event_count": row["event_count"],
+            "compression_rate": row["compression_rate"],
+            "source_coverage": row["source_coverage"],
+            "complete": bool(row["complete"]),
+            "counted_as_evaluation": bool(row["counted_as_evaluation"]),
+        }
+
+    def _decode_json_field(self, value: Any, default: Any) -> Any:
+        """Decode a JSON column that may already be a native object."""
+        if value is None:
+            return default
+        if isinstance(value, (dict, list)):
+            return value
+        if isinstance(value, str):
+            try:
+                return json.loads(value)
+            except json.JSONDecodeError:
+                return default
+        return default
+
+    def _load_screening_review_sources(self, input_ids: Sequence[str]) -> List[Dict[str, Any]]:
+        """Load reviewable source metadata for the given content IDs."""
+        ordered_ids = [item_id for item_id in input_ids if isinstance(item_id, str) and item_id]
+        if not ordered_ids:
+            return []
+
+        placeholders = ",".join(["?" for _ in ordered_ids])
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                self._sql(f"""
+                    SELECT id, title, content, url, publish_time, source_name, source_type
+                    FROM content_items
+                    WHERE id IN ({placeholders})
+                    """),
+                tuple(ordered_ids),
+            )
+            rows = cursor.fetchall()
+
+        by_id = {
+            row["id"]: {
+                "id": row["id"],
+                "title": row["title"],
+                "content": row["content"],
+                "url": row["url"],
+                "publish_time": row["publish_time"],
+                "source_name": row["source_name"],
+                "source_type": row["source_type"],
+            }
+            for row in rows
+        }
+        return [by_id[item_id] for item_id in ordered_ids if item_id in by_id]
 
     @contextmanager
     def _get_connection(self):
@@ -1084,11 +1320,23 @@ class DataManager:
 
                 status_deleted = cursor.rowcount
 
+                cursor.execute(
+                    self._sql("""
+                    DELETE FROM screening_runs
+                    WHERE created_at < ?
+                """),
+                    (cutoff_time.isoformat(),),
+                )
+                screening_deleted = cursor.rowcount
+
                 conn.commit()
 
-                total_deleted = content_deleted + status_deleted
+                total_deleted = content_deleted + status_deleted + screening_deleted
                 logger.info(
-                    f"数据清理完成，删除了 {content_deleted} 个内容项和 {status_deleted} 个状态记录"
+                    "数据清理完成，删除了 %s 个内容项、%s 个状态记录和 %s 条筛选记录",
+                    content_deleted,
+                    status_deleted,
+                    screening_deleted,
                 )
                 return total_deleted
 

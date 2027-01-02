@@ -219,6 +219,8 @@ class LLMAnalyzer:
 
         # 记录实际使用的模型（包括备用模型）
         self._last_used_model: Optional[str] = None
+        self.last_failed_batch_count = 0
+        self.last_invalid_sources: List[Any] = []
 
         if mock_mode:
             self.logger.info("LLM分析器运行在模拟模式")
@@ -305,6 +307,8 @@ class LLMAnalyzer:
 
         items = sort_content_items_oldest_first(items)
         self._cached_system_prompt = None
+        self.last_failed_batch_count = 0
+        self.last_invalid_sources = []
 
         try:
             market_snapshot: Optional[MarketSnapshot] = None
@@ -564,6 +568,7 @@ class LLMAnalyzer:
                 # 提取结果。消息编号只在当前这批输入里有意义，回填必须用这一批。
                 resolved_results = self._materialize_batch_results(batch_result, batch)
                 if resolved_results is None:
+                    self.last_failed_batch_count += 1
                     self.logger.warning(f"批次返回格式异常: {type(batch_result)}")
                 else:
                     all_results.extend(resolved_results)
@@ -615,6 +620,7 @@ class LLMAnalyzer:
                         # 提取结果。备用模型同样只按当前批次回填编号。
                         resolved_results = self._materialize_batch_results(batch_result, batch)
                         if resolved_results is None:
+                            self.last_failed_batch_count += 1
                             self.logger.warning(f"Grok批次返回格式异常: {type(batch_result)}")
                         else:
                             all_results.extend(resolved_results)
@@ -649,6 +655,7 @@ class LLMAnalyzer:
                     continue
 
                 self.logger.error(f"批次分析失败: {e}")
+                self.last_failed_batch_count += 1
                 # 继续处理下一批次
                 continue
 
@@ -659,12 +666,16 @@ class LLMAnalyzer:
         batch_result: Any,
         batch: List[ContentItem],
     ) -> Optional[List[StructuredAnalysisResult]]:
-        """把模型输出的消息编号换成当前批次里的原文 URL。"""
+        """把模型输出的消息编号换成当前批次里的 ContentItem.id 和原文 URL。"""
         if isinstance(batch_result, (IndexedBatchAnalysisResult, BatchAnalysisResult)):
-            return resolve_indexed_analysis_results(
+            invalid_sources: List[Any] = []
+            resolved = resolve_indexed_analysis_results(
                 batch_result.results,
-                [item.url for item in batch],
+                batch,
+                invalid_sources=invalid_sources,
             )
+            self.last_invalid_sources.extend(invalid_sources)
+            return resolved
         return None
 
     def _max_user_input_tokens(self) -> Optional[int]:
@@ -1150,6 +1161,7 @@ class LLMAnalyzer:
                         title=item.title,
                         body=f"模拟分析: {item.title[:50]}...",
                         source=[item.url],
+                        source_item_ids=[item.id],
                     )
                 )
 
