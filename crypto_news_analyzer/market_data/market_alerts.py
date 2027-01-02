@@ -141,6 +141,7 @@ class MarketAlert:
     priority: bool
     close_time: datetime
     trigger: str
+    benchmark_symbol: Optional[str] = None
 
 
 @dataclass
@@ -350,7 +351,7 @@ def detect_market_alerts(
             return None
         merged = _merge_symbol_alerts(alerts)
         ranked = _rank_alerts(merged, message_times, settings.max_alert_lines)
-        lines = [_format_alert_line(alert) for alert in ranked]
+        lines = [_format_alert_line(alert, settings) for alert in ranked]
         return MarketAlertResult(alerts=ranked, lines=lines)
     except Exception as exc:
         logger.error(
@@ -364,6 +365,7 @@ def format_market_alerts(
     result: Optional[MarketAlertResult],
     message_times: Optional[Sequence[datetime]] = None,
     max_lines: int = 10,
+    config: Optional[MarketAlertConfig] = None,
 ) -> Optional[str]:
     """Format alerts as Beijing-time lines, or ``None`` when the section is omitted.
 
@@ -371,6 +373,7 @@ def format_market_alerts(
         result: Detection result.
         message_times: Optional timestamps used to prefer nearby alerts.
         max_lines: Maximum lines to emit.
+        config: Optional alert config used to name comparison benchmarks.
 
     Returns:
         Compact multi-line text, or ``None``.
@@ -380,7 +383,8 @@ def format_market_alerts(
     ranked = _rank_alerts(result.alerts, message_times, max_lines)
     if not ranked:
         return None
-    return "\n".join(_format_alert_line(alert) for alert in ranked)
+    settings = config or MarketAlertConfig()
+    return "\n".join(_format_alert_line(alert, settings) for alert in ranked)
 
 
 def _coerce_watchlist_item(raw: Any) -> WatchlistAlertItem:
@@ -757,9 +761,23 @@ def _detect_enabled_alerts(
                     window_start,
                     window_end,
                     settings,
+                    benchmark_symbol=_benchmark_symbol(item, settings),
                 )
             )
     return alerts
+
+
+def _benchmark_symbol(
+    item: WatchlistAlertItem,
+    settings: MarketAlertConfig,
+) -> Optional[str]:
+    """Return the configured comparison benchmark for this watchlist item."""
+    tick = item.symbol or ""
+    if item.market == "us" and tick != settings.us_benchmark_symbol:
+        return settings.us_benchmark_symbol
+    if item.market == "crypto" and tick != settings.crypto_benchmark_symbol:
+        return settings.crypto_benchmark_symbol
+    return None
 
 
 def _benchmark_series(
@@ -768,14 +786,11 @@ def _benchmark_series(
     series_map: Mapping[Tuple[str, str, str], Sequence[HourlyClose]],
     settings: MarketAlertConfig,
 ) -> Optional[List[HourlyClose]]:
-    tick = item.symbol or ""
-    if item.market == "us" and tick != settings.us_benchmark_symbol:
-        series = list(series_map.get(("us", settings.us_benchmark_symbol, source), ()))
-        return series or None
-    if item.market == "crypto" and tick != settings.crypto_benchmark_symbol:
-        series = list(series_map.get(("crypto", settings.crypto_benchmark_symbol, source), ()))
-        return series or None
-    return None
+    benchmark_symbol = _benchmark_symbol(item, settings)
+    if benchmark_symbol is None:
+        return None
+    series = list(series_map.get((item.market, benchmark_symbol, source), ()))
+    return series or None
 
 
 def _alerts_for_series(
@@ -786,6 +801,7 @@ def _alerts_for_series(
     window_start: datetime,
     window_end: datetime,
     settings: MarketAlertConfig,
+    benchmark_symbol: Optional[str] = None,
 ) -> List[MarketAlert]:
     by_time = {bar.close_time: bar for bar in series}
     bench_by_time = {bar.close_time: bar for bar in benchmark_series} if benchmark_series else None
@@ -852,6 +868,7 @@ def _alerts_for_series(
                     priority=priority,
                     close_time=close_time,
                     trigger=trigger,
+                    benchmark_symbol=(benchmark_symbol if relative_return is not None else None),
                 )
             )
     return alerts
@@ -1019,14 +1036,36 @@ def _rank_alerts(
     return ranked[:limit]
 
 
-def _format_alert_line(alert: MarketAlert) -> str:
+def _resolved_benchmark_symbol(
+    alert: MarketAlert,
+    settings: Optional[MarketAlertConfig] = None,
+) -> Optional[str]:
+    if alert.benchmark_symbol:
+        return alert.benchmark_symbol
+    resolved = settings or MarketAlertConfig()
+    if alert.market == "us" and alert.symbol != resolved.us_benchmark_symbol:
+        return resolved.us_benchmark_symbol
+    if alert.market == "crypto" and alert.symbol != resolved.crypto_benchmark_symbol:
+        return resolved.crypto_benchmark_symbol
+    return None
+
+
+def _format_alert_line(
+    alert: MarketAlert,
+    settings: Optional[MarketAlertConfig] = None,
+) -> str:
     stamp = alert.close_time.astimezone(BEIJING_TZ).strftime("%m-%d %H:%M")
     signed = f"{alert.own_return_pct:+.2f}%"
-    priority = " 优先" if alert.priority else ""
+    priority = " 优先（波动达到更高门槛）" if alert.priority else ""
     relative = ""
     if alert.relative_return_pct is not None:
-        relative = f" 相对{alert.relative_return_pct:+.2f}%"
-    return f"{alert.symbol} {alert.period_hours}h {signed}{relative}{priority} {stamp}"
+        signed_relative = f"{alert.relative_return_pct:+.2f}%"
+        benchmark_symbol = _resolved_benchmark_symbol(alert, settings)
+        if benchmark_symbol:
+            relative = f" 相对 {benchmark_symbol} {signed_relative}"
+        else:
+            relative = f" 相对 {signed_relative}"
+    return f"{alert.symbol} {alert.period_hours}h {signed}{relative}{priority} " f"北京时间 {stamp}"
 
 
 def _session_for_market(market: str, close_time: datetime) -> str:

@@ -17,8 +17,10 @@ from crypto_news_analyzer.config.manager import ConfigManager
 from crypto_news_analyzer.market_data.binance_perp_hourly import BinanceHourlyBar
 from crypto_news_analyzer.market_data import market_alerts as market_alerts_module
 from crypto_news_analyzer.market_data.market_alerts import (
+    MarketAlert,
     MarketAlertCache,
     MarketAlertConfig,
+    MarketAlertResult,
     classify_us_session,
     detect_market_alerts,
     format_market_alerts,
@@ -818,4 +820,121 @@ class TestAlertFormatting:
         assert len(lines) <= 10
         assert len({alert.symbol for alert in result.alerts}) == len(result.alerts)
         beijing_stamp = window_end.astimezone(BEIJING).strftime("%m-%d %H:%M")
-        assert beijing_stamp in text
+        assert f"北京时间 {beijing_stamp}" in text
+        assert "相对 BTC" in text
+
+    def test_formats_relative_baseline_from_config_and_explains_priority(self) -> None:
+        fake = FakeMarketData()
+        window_end = datetime(2026, 12, 29, 21, 0, tzinfo=UTC)
+        window_start = window_end - timedelta(hours=1)
+        _us_series(fake, "NVDA", window_end, trailing_returns=[0.05])
+        _us_series(fake, "SPY", window_end)
+        _crypto_series(fake, "ETHUSDT", window_end, hours=24 * 20, trailing_returns=[0.05])
+        _crypto_series(fake, "BTCUSDT", window_end, hours=24 * 20, trailing_returns=[0.05])
+        config = MarketAlertConfig(
+            us_benchmark_symbol="SPY",
+            crypto_benchmark_symbol="BTC",
+        )
+
+        result = _detect(
+            fake,
+            [
+                _item("nvda", "NVDA", "us"),
+                _item("spy", "SPY", "us", market_enabled=False),
+                _item("eth", "ETH", "crypto"),
+                _item("btc", "BTC", "crypto"),
+            ],
+            window_start,
+            window_end,
+            config=config,
+        )
+        text = format_market_alerts(result, message_times=[window_end], config=config)
+
+        assert result is not None
+        assert text is not None
+        nvda = next(alert for alert in result.alerts if alert.symbol == "NVDA")
+        eth = next(alert for alert in result.alerts if alert.symbol == "ETH")
+        btc = next(alert for alert in result.alerts if alert.symbol == "BTC")
+        assert nvda.benchmark_symbol == "SPY"
+        assert eth.benchmark_symbol == "BTC"
+        assert btc.benchmark_symbol is None
+        assert all(alert.symbol != "SPY" for alert in result.alerts)
+        assert "相对 SPY" in text
+        assert "相对 BTC" in text
+        assert "相对 QQQ" not in text
+        btc_line = next(line for line in text.splitlines() if line.startswith("BTC "))
+        assert "相对" not in btc_line
+        beijing_stamp = window_end.astimezone(BEIJING).strftime("%m-%d %H:%M")
+        assert f"北京时间 {beijing_stamp}" in text
+        if any(alert.priority for alert in result.alerts):
+            assert "优先（波动达到更高门槛）" in text
+
+    def test_formats_named_baseline_priority_and_beijing_clock(self) -> None:
+        close_time = datetime(2026, 1, 2, 5, 0, tzinfo=UTC)
+        meta = MarketAlert(
+            item_id="meta",
+            symbol="META",
+            name="META",
+            market="us",
+            source="yahoo",
+            session="regular",
+            period_hours=6,
+            direction="down",
+            own_return_pct=-1.52,
+            relative_return_pct=-0.54,
+            z_score=5.4,
+            priority=True,
+            close_time=close_time,
+            trigger="own",
+            benchmark_symbol="QQQ",
+        )
+        btc = MarketAlert(
+            item_id="btc",
+            symbol="BTC",
+            name="BTC",
+            market="crypto",
+            source="binance",
+            session="crypto",
+            period_hours=1,
+            direction="down",
+            own_return_pct=-2.09,
+            relative_return_pct=None,
+            z_score=3.2,
+            priority=False,
+            close_time=close_time,
+            trigger="own",
+        )
+        text = format_market_alerts(MarketAlertResult(alerts=[meta, btc]))
+
+        assert text is not None
+        assert (
+            "META 6h -1.52% 相对 QQQ -0.54% 优先（波动达到更高门槛） 北京时间 01-02 13:00" in text
+        )
+        btc_line = next(line for line in text.splitlines() if line.startswith("BTC "))
+        assert btc_line == "BTC 1h -2.09% 北京时间 01-02 13:00"
+        assert "相对" not in btc_line
+
+    def test_formats_relative_baseline_from_config_when_alert_omits_symbol(self) -> None:
+        close_time = datetime(2026, 1, 2, 5, 0, tzinfo=UTC)
+        nvda = MarketAlert(
+            item_id="nvda",
+            symbol="NVDA",
+            name="NVDA",
+            market="us",
+            source="yahoo",
+            session="regular",
+            period_hours=1,
+            direction="up",
+            own_return_pct=3.2,
+            relative_return_pct=2.1,
+            z_score=4.4,
+            priority=False,
+            close_time=close_time,
+            trigger="relative",
+        )
+        text = format_market_alerts(
+            MarketAlertResult(alerts=[nvda]),
+            config=MarketAlertConfig(us_benchmark_symbol="SPY"),
+        )
+
+        assert text == "NVDA 1h +3.20% 相对 SPY +2.10% 北京时间 01-02 13:00"

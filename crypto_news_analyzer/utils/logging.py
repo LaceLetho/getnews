@@ -14,7 +14,9 @@ from typing import Any, Optional, Callable
 
 
 TELEGRAM_BOT_URL_RE = re.compile(r"https://api\.telegram\.org/bot[^/\s]+")
-TELEGRAM_BOT_TOKEN_RE = re.compile(r"\b\d+:[A-Za-z0-9_-]+\b")
+# Telegram bot tokens are "<digits>:<secret>". The secret always contains a letter.
+# Require a letter so clock times such as "13:00" are not treated as tokens.
+TELEGRAM_BOT_TOKEN_RE = re.compile(r"\b\d+:(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]+\b")
 
 
 _original_log_record_factory: Optional[Callable[..., logging.LogRecord]] = None

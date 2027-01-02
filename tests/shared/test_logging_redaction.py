@@ -1,7 +1,10 @@
 import io
 import logging
 
-from crypto_news_analyzer.utils.logging import setup_logging
+from crypto_news_analyzer.utils.logging import (
+    _redact_telegram_sensitive_text,
+    setup_logging,
+)
 
 
 def test_setup_logging_redacts_telegram_bot_urls_and_tokens(tmp_path):
@@ -29,6 +32,39 @@ def test_setup_logging_redacts_telegram_bot_urls_and_tokens(tmp_path):
         root_logger.removeHandler(capture_handler)
 
 
+def test_redact_keeps_beijing_clock_times_and_still_hides_bot_tokens():
+    market_line = "META 6h -1.52% 相对 QQQ -0.54% 优先（波动达到更高门槛） 北京时间 01-02 13:00"
+    crypto_line = "BTC 1h -2.09% 北京时间 01-02 09:05"
+    real_token = "110201543:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"
+
+    assert _redact_telegram_sensitive_text(market_line) == market_line
+    assert _redact_telegram_sensitive_text(crypto_line) == crypto_line
+    assert _redact_telegram_sensitive_text("Standalone bot token 123:ABC") == (
+        "Standalone bot token [REDACTED]"
+    )
+    assert real_token not in _redact_telegram_sensitive_text(f"token {real_token}")
+    assert "[REDACTED]" in _redact_telegram_sensitive_text(f"token {real_token}")
+
+
+def test_setup_logging_keeps_market_alert_clock_times(tmp_path):
+    setup_logging(log_level="INFO", log_dir=str(tmp_path))
+
+    root_logger = logging.getLogger()
+    capture_stream = io.StringIO()
+    capture_handler = logging.StreamHandler(capture_stream)
+    capture_handler.setFormatter(logging.Formatter("%(message)s"))
+    root_logger.addHandler(capture_handler)
+
+    market_line = "META 6h -1.52% 相对 QQQ -0.54% 优先 北京时间 01-02 13:00"
+    try:
+        logging.getLogger("llm.requests").info("%s", market_line)
+        output = capture_stream.getvalue()
+        assert market_line in output
+        assert "[REDACTED]" not in output
+    finally:
+        root_logger.removeHandler(capture_handler)
+
+
 def test_setup_logging_keeps_uvicorn_access_record_args_intact(tmp_path):
     setup_logging(log_level="INFO", log_dir=str(tmp_path))
 
@@ -46,4 +82,7 @@ def test_setup_logging_keeps_uvicorn_access_record_args_intact(tmp_path):
 
     assert record.args == ("127.0.0.1:1234", "POST", "/webhook", "1.1", 200)
     assert record.getMessage() == '127.0.0.1:1234 - "POST /webhook HTTP/1.1" 200'
-    assert logging.Formatter("%(message)s").format(record) == '127.0.0.1:1234 - "POST /webhook HTTP/1.1" 200'
+    assert (
+        logging.Formatter("%(message)s").format(record)
+        == '127.0.0.1:1234 - "POST /webhook HTTP/1.1" 200'
+    )
