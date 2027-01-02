@@ -1532,6 +1532,7 @@ class MainController:
             result,
             message_times=message_times,
             max_lines=alert_config.max_alert_lines,
+            config=alert_config,
         )
 
     def _execute_reporting_stage(
