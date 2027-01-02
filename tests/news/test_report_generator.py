@@ -510,26 +510,74 @@ class TestReportGenerator:
                 HourlyTickReturn(datetime(2026, 12, 30, 14, 0, tzinfo=UTC_PLUS_8), "ETH", 0.05),
                 HourlyTickReturn(datetime(2026, 12, 30, 14, 0, tzinfo=UTC_PLUS_8), "NVDA", -1.05),
             ],
+            tick_markets={
+                "BTC": "crypto",
+                "ETH": "crypto",
+                "HYPE": "crypto",
+                "0700.HK": "hk",
+                "NVDA": "us",
+            },
         )
         data = self._analyzed_document_data([first_item, second_item], hourly_returns)
 
         document = report_generator.generate_document_report(data, sample_crawl_status)
 
-        hourly_1300 = "12月30日13:00|BTC+0.42%|ETH-0.18%|HYPE-1.20%"
-        hourly_1330 = "12月30日13:30|0700.HK+0.15%"
-        hourly_1400 = "12月30日14:00|BTC-0.11%|ETH+0.05%|NVDA-1.05%"
+        hourly_1300 = "12月30日13:00|虚拟币|BTC+0.42%|ETH-0.18%|HYPE-1.20%"
+        hourly_1330 = "12月30日13:30|股票|0700.HK+0.15%"
+        hourly_1400_crypto = "12月30日14:00|虚拟币|BTC-0.11%|ETH+0.05%"
+        hourly_1400_stock = "12月30日14:00|股票|NVDA-1.05%"
         assert hourly_1300 in document
         assert hourly_1330 in document
-        assert hourly_1400 in document
+        assert hourly_1400_crypto in document
+        assert hourly_1400_stock in document
         assert document.find(hourly_1300) < document.find("某条消息标题")
         assert document.find("某条消息标题") < document.find(hourly_1330)
         assert document.find(hourly_1330) < document.find("港股午后消息")
-        assert document.find("港股午后消息") < document.find(hourly_1400)
+        assert document.find("港股午后消息") < document.find(hourly_1400_crypto)
+        assert document.find(hourly_1400_crypto) < document.find(hourly_1400_stock)
         assert "12月30日13:02|example" in document
         assert "BTC" not in document.split("某条消息标题", 1)[1].split("港股午后消息", 1)[0]
-        assert hourly_1300.count("|") == 3
+        assert hourly_1300.count("|") == 4
         assert "+0.42%" in hourly_1300
         assert "-1.20%" in hourly_1300
+
+    def test_generate_document_report_splits_crypto_and_stock_hourly_lines(
+        self,
+        report_generator,
+        sample_crawl_status,
+    ):
+        """同一收盘时刻把虚拟币和股票分成两行，并保留各组内的 tick 顺序。"""
+        item = self._document_item("2026-12-30 13:02", "混排后的消息", tick=["BTC", "NVDA"])
+        hourly_returns = HourlyReturnSeries(
+            tick_order=["BTC", "NVDA", "ETH", "0700.HK", "MSTR"],
+            points=[
+                HourlyTickReturn(datetime(2026, 12, 30, 13, 0, tzinfo=UTC_PLUS_8), "BTC", 0.30),
+                HourlyTickReturn(datetime(2026, 12, 30, 13, 0, tzinfo=UTC_PLUS_8), "NVDA", 0.08),
+                HourlyTickReturn(datetime(2026, 12, 30, 13, 0, tzinfo=UTC_PLUS_8), "ETH", 0.39),
+                HourlyTickReturn(
+                    datetime(2026, 12, 30, 13, 0, tzinfo=UTC_PLUS_8), "0700.HK", -0.15
+                ),
+                HourlyTickReturn(datetime(2026, 12, 30, 13, 0, tzinfo=UTC_PLUS_8), "MSTR", 0.56),
+            ],
+            tick_markets={
+                "BTC": "crypto",
+                "NVDA": "us",
+                "ETH": "crypto",
+                "0700.HK": "hk",
+                "MSTR": "us",
+            },
+        )
+        data = self._analyzed_document_data([item], hourly_returns)
+
+        document = report_generator.generate_document_report(data, sample_crawl_status)
+
+        crypto_line = "12月30日13:00|虚拟币|BTC+0.30%|ETH+0.39%"
+        stock_line = "12月30日13:00|股票|NVDA+0.08%|0700.HK-0.15%|MSTR+0.56%"
+        assert crypto_line in document
+        assert stock_line in document
+        assert "12月30日13:00|BTC+0.30%|NVDA+0.08%" not in document
+        assert document.find(crypto_line) < document.find(stock_line)
+        assert document.find(stock_line) < document.find("混排后的消息")
 
     def test_generate_document_report_hourly_line_precedes_news_at_same_time(
         self,
@@ -543,12 +591,13 @@ class TestReportGenerator:
             points=[
                 HourlyTickReturn(datetime(2026, 12, 30, 13, 0, tzinfo=UTC_PLUS_8), "BTC", 0.42),
             ],
+            tick_markets={"BTC": "crypto"},
         )
         data = self._analyzed_document_data([item], hourly_returns)
 
         document = report_generator.generate_document_report(data, sample_crawl_status)
 
-        assert document.find("12月30日13:00|BTC+0.42%") < document.find("整点消息")
+        assert document.find("12月30日13:00|虚拟币|BTC+0.42%") < document.find("整点消息")
 
     def test_generate_document_report_uses_collected_tick_order_and_omits_missing(
         self,
@@ -563,12 +612,13 @@ class TestReportGenerator:
                 HourlyTickReturn(datetime(2026, 12, 30, 14, 0, tzinfo=UTC_PLUS_8), "HYPE", -1.2),
                 HourlyTickReturn(datetime(2026, 12, 30, 14, 0, tzinfo=UTC_PLUS_8), "BTC", 0.42),
             ],
+            tick_markets={"BTC": "crypto", "ETH": "crypto", "HYPE": "crypto"},
         )
         data = self._analyzed_document_data([item], hourly_returns)
 
         document = report_generator.generate_document_report(data, sample_crawl_status)
 
-        assert "12月30日14:00|BTC+0.42%|HYPE-1.20%" in document
+        assert "12月30日14:00|虚拟币|BTC+0.42%|HYPE-1.20%" in document
         assert "ETH" not in document
 
     def test_generate_document_report_treats_naive_close_time_as_utc(
@@ -583,14 +633,15 @@ class TestReportGenerator:
             points=[
                 HourlyTickReturn(datetime(2026, 12, 30, 5, 0), "BTC", 0.42),
             ],
+            tick_markets={"BTC": "crypto"},
         )
         data = self._analyzed_document_data([item], hourly_returns)
 
         document = report_generator.generate_document_report(data, sample_crawl_status)
 
-        assert "12月30日13:00|BTC+0.42%" in document
-        assert "12月30日05:00|BTC+0.42%" not in document
-        assert document.find("12月30日13:00|BTC+0.42%") < document.find("整点后消息")
+        assert "12月30日13:00|虚拟币|BTC+0.42%" in document
+        assert "12月30日05:00|虚拟币|BTC+0.42%" not in document
+        assert document.find("12月30日13:00|虚拟币|BTC+0.42%") < document.find("整点后消息")
 
     def test_generate_document_report_appends_timezone_and_hourly_notes(
         self,
@@ -604,6 +655,7 @@ class TestReportGenerator:
             points=[
                 HourlyTickReturn(datetime(2026, 12, 30, 13, 0, tzinfo=UTC_PLUS_8), "BTC", 0.42),
             ],
+            tick_markets={"BTC": "crypto"},
         )
         data = self._analyzed_document_data([item], hourly_returns)
         data.model_info = "kimi"

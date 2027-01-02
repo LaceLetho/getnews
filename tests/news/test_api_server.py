@@ -48,12 +48,13 @@ def _analyze_request(hours: int = 1, user_id: str = "user-123") -> dict[str, obj
 
 CHAT_REPORT = "# Chat Report"
 INTERLEAVED_DOCUMENT = (
-    "12月30日13:00|BTC+0.42%|ETH-0.18%|HYPE-1.20%\n"
+    "12月30日13:00|虚拟币|BTC+0.42%|ETH-0.18%|HYPE-1.20%\n"
     "12月30日13:02|*某条消息标题*\n"
     "正文\n"
     "12月30日13:02|example\n"
-    "12月30日13:30|0700.HK+0.15%\n"
-    "12月30日14:00|BTC-0.11%|ETH+0.05%|NVDA-1.05%\n"
+    "12月30日13:30|股票|0700.HK+0.15%\n"
+    "12月30日14:00|虚拟币|BTC-0.11%|ETH+0.05%\n"
+    "12月30日14:00|股票|NVDA-1.05%\n"
     "\n"
     "---\n"
     "\n"
@@ -634,7 +635,7 @@ def test_analyze_result_returns_completed_payload(
         "time_window_hours": 2,
         "error": None,
     }
-    assert "12月30日13:00|BTC+0.42%|ETH-0.18%|HYPE-1.20%" in response.json()["report"]
+    assert "12月30日13:00|虚拟币|BTC+0.42%|ETH-0.18%|HYPE-1.20%" in response.json()["report"]
     assert "12月30日13:02|example" in response.json()["report"]
     assert response.json()["report"] != CHAT_REPORT
 

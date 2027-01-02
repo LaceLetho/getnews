@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Iterable, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from ..reporters.report_generator import HourlyReturnSeries, HourlyTickReturn
 from .binance_perp_hourly import (
@@ -116,7 +116,8 @@ def fetch_hourly_return_series(
         binance_client: Optional Binance client used by the default resolvers.
 
     Returns:
-        ``HourlyReturnSeries`` with ``tick_order`` and stitched points.
+        ``HourlyReturnSeries`` with ``tick_order``, stitched points, and
+        ``tick_markets`` for each resolved tick.
     """
     tick_order = [tick.strip() for tick in ticks if isinstance(tick, str) and tick.strip()]
     yahoo_fn = yahoo_returns_fn or get_yahoo_hourly_returns
@@ -130,8 +131,11 @@ def fetch_hourly_return_series(
     resolve_contract = contract_fn or (lambda tick: resolve_tick_contract(tick, binance_client))
 
     points: List[HourlyTickReturn] = []
+    tick_markets: Dict[str, str] = {}
     for tick in tick_order:
         try:
+            market = resolve_market(tick)
+            tick_markets[tick] = market
             points.extend(
                 _fetch_tick_points(
                     tick,
@@ -140,7 +144,7 @@ def fetch_hourly_return_series(
                     yahoo_fn=yahoo_fn,
                     binance_fn=binance_fn,
                     fill_fn=fill_fn,
-                    market=resolve_market(tick),
+                    market=market,
                     contract=resolve_contract(tick),
                 )
             )
@@ -152,7 +156,7 @@ def fetch_hourly_return_series(
                 "-",
                 str(exc) or exc.__class__.__name__,
             )
-    return HourlyReturnSeries(tick_order=tick_order, points=points)
+    return HourlyReturnSeries(tick_order=tick_order, points=points, tick_markets=tick_markets)
 
 
 def resolve_tick_market(tick: str, client: Optional[BinancePerpHourlyClient] = None) -> str:

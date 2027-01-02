@@ -202,7 +202,7 @@ curl -H "Authorization: Bearer ${API_KEY}" \
   "success": true,
   "job_id": "analyze_job_2f205899562a4104868384e65f81c8c1",
   "status": "completed",
-  "report": "12月30日13:00|BTC+0.42%|ETH-0.18%|HYPE-1.20%\n12月30日13:02|*某条消息标题*\n正文\n12月30日13:02|example\n\n---\n\n报告中的时区是北京时间（UTC+8）\n报告中的标的涨跌幅是 1 小时内的涨跌幅",
+  "report": "12月30日13:00|虚拟币|BTC+0.42%|ETH-0.18%|HYPE-1.20%\n12月30日13:02|*某条消息标题*\n正文\n12月30日13:02|example\n\n---\n\n报告中的时区是北京时间（UTC+8）\n报告中的标的涨跌幅是 1 小时内的涨跌幅",
   "items_processed": 25,
   "time_window_hours": 1,
   "error": null
@@ -216,19 +216,21 @@ The HTTP `report` field is the download document. Telegram chat reports stay unc
 News items are listed from earliest to latest. After analysis filtering, unique ticks are collected and hourly close-to-close returns are fetched. Compact hourly lines are interleaved with the news at each bar close time, shown in UTC+8:
 
 ```text
-12月30日13:00|BTC+0.42%|ETH-0.18%|HYPE-1.20%
+12月30日13:00|虚拟币|BTC+0.42%|ETH-0.18%|HYPE-1.20%
 12月30日13:02|*某条消息标题*
 正文
 12月30日13:02|example
-12月30日14:00|BTC-0.11%|ETH+0.05%|NVDA-1.05%|0700.HK+0.15%
+12月30日14:00|虚拟币|BTC-0.11%|ETH+0.05%
+12月30日14:00|股票|NVDA-1.05%|0700.HK+0.15%
 ```
 
 Hourly-line rules:
 
 - Hourly returns close on the clock hour (`HH:00`) so every tick shares the same rows
-- Ticks that share a close time are written on one line, in the collected tick order
+- Crypto ticks and stock ticks that share a close time are written on separate labeled lines
+- Within each asset-class line, ticks keep the collected tick order
 - A tick with no return at that hour is omitted
-- At the same timestamp, the hourly line is written before the news item
+- At the same timestamp, hourly lines are written before the news item, with crypto before stocks
 - Percentages keep two decimal places; positive values include a leading `+`
 - Each news footer still omits the tick list
 

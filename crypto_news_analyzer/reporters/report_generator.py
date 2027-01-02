@@ -7,7 +7,7 @@
 import logging
 from typing import Dict, List, Optional, Tuple
 from datetime import datetime, timedelta
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..models import CrawlStatus
 from ..analyzers.structured_output_manager import StructuredAnalysisResult
@@ -15,6 +15,9 @@ from .telegram_formatter import TelegramFormatter, FormattingConfig
 from ..utils.timezone_utils import UTC_PLUS_8, convert_to_utc8, now_utc8, parse_news_item_time
 
 logger = logging.getLogger(__name__)
+
+_HOURLY_GROUP_RANKS = (("虚拟币", 0), ("股票", 1), (None, 2))
+_STOCK_MARKETS = frozenset({"us", "hk", "kr"})
 
 
 @dataclass
@@ -32,6 +35,7 @@ class HourlyReturnSeries:
 
     tick_order: List[str]
     points: List[HourlyTickReturn]
+    tick_markets: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -106,7 +110,8 @@ class ReportGenerator:
 
         文件按时间从早到晚罗列全部消息，保留标题、正文、时间和来源名称，
         不包含分类标题、surprise_score、消息页脚 tick 和 URL。若提供小时涨跌幅，
-        则在对应收盘时刻插入紧凑小时行。文末注明时区；有小时行时再注明涨跌幅窗口。
+        则在对应收盘时刻插入紧凑小时行，并把虚拟币和股票分行展示。文末注明时区；
+        有小时行时再注明涨跌幅窗口。
 
         Args:
             data: 分析后的数据
@@ -149,7 +154,7 @@ class ReportGenerator:
     def _render_document_body(
         self,
         items: List[StructuredAnalysisResult],
-        hourly_events: List[Tuple[datetime, str]],
+        hourly_events: List[Tuple[datetime, int, str]],
     ) -> str:
         """按时间交织小时行与消息；无小时数据时保持原有纯消息输出。"""
         if not hourly_events:
@@ -158,14 +163,14 @@ class ReportGenerator:
         merged_events: List[
             Tuple[Tuple[int, datetime, int], Optional[str], Optional[StructuredAnalysisResult]]
         ] = []
-        for close_time, line in hourly_events:
-            merged_events.append(((0, close_time, 0), line, None))
+        for close_time, rank, line in hourly_events:
+            merged_events.append(((0, close_time, rank), line, None))
         for item in items:
             parsed = parse_news_item_time(item.time)
             if parsed is None:
-                sort_key = (1, datetime.max.replace(tzinfo=UTC_PLUS_8), 1)
+                sort_key = (1, datetime.max.replace(tzinfo=UTC_PLUS_8), 3)
             else:
-                sort_key = (0, parsed, 1)
+                sort_key = (0, parsed, 3)
             merged_events.append((sort_key, None, item))
 
         merged_events.sort(key=lambda event: event[0])
@@ -186,8 +191,8 @@ class ReportGenerator:
 
     def _collect_hourly_return_events(
         self, hourly_returns: Optional[HourlyReturnSeries]
-    ) -> List[Tuple[datetime, str]]:
-        """把同一收盘时刻的涨跌幅收成一行，并按时间排序。"""
+    ) -> List[Tuple[datetime, int, str]]:
+        """把同一收盘时刻的涨跌幅按虚拟币/股票分行，并按时间排序。"""
         if hourly_returns is None or not hourly_returns.points:
             return []
 
@@ -216,11 +221,34 @@ class ReportGenerator:
                 if tick not in tick_order:
                     tick_order.append(tick)
 
-        events: List[Tuple[datetime, str]] = []
+        tick_markets = {
+            tick.strip(): market.strip().lower()
+            for tick, market in (hourly_returns.tick_markets or {}).items()
+            if tick and tick.strip() and isinstance(market, str) and market.strip()
+        }
+
+        events: List[Tuple[datetime, int, str]] = []
         for close_time in sorted(grouped):
-            line = self._format_hourly_return_line(close_time, grouped[close_time], tick_order)
-            if line:
-                events.append((close_time, line))
+            grouped_returns: Dict[Optional[str], Dict[str, float]] = {}
+            grouped_order: Dict[Optional[str], List[str]] = {}
+            for tick in tick_order:
+                if tick not in grouped[close_time]:
+                    continue
+                group = self._hourly_asset_group(tick, tick_markets)
+                grouped_returns.setdefault(group, {})[tick] = grouped[close_time][tick]
+                grouped_order.setdefault(group, []).append(tick)
+            for group, rank in _HOURLY_GROUP_RANKS:
+                group_returns = grouped_returns.get(group)
+                if not group_returns:
+                    continue
+                line = self._format_hourly_return_line(
+                    close_time,
+                    group_returns,
+                    grouped_order[group],
+                    group_label=group,
+                )
+                if line:
+                    events.append((close_time, rank, line))
         return events
 
     @staticmethod
@@ -238,19 +266,38 @@ class ReportGenerator:
             return f"+{rounded:.2f}%"
         return f"{rounded:.2f}%"
 
+    @staticmethod
+    def _hourly_asset_group(tick: str, tick_markets: Dict[str, str]) -> Optional[str]:
+        """把 tick 分成虚拟币或股票；无法判断时返回 None。"""
+        market = tick_markets.get(tick, "")
+        if not market:
+            upper = tick.upper()
+            if upper.endswith(".HK"):
+                market = "hk"
+            elif upper.endswith(".KS") or upper.endswith(".KQ"):
+                market = "kr"
+        if market == "crypto":
+            return "虚拟币"
+        if market in _STOCK_MARKETS:
+            return "股票"
+        return None
+
     def _format_hourly_return_line(
         self,
         close_time: datetime,
         tick_returns: Dict[str, float],
         tick_order: List[str],
+        group_label: Optional[str] = None,
     ) -> str:
         """生成紧凑小时行；该时刻没有行情的 tick 不出现。"""
         parts = [f"{close_time.month}月{close_time.day}日{close_time.strftime('%H:%M')}"]
+        if group_label:
+            parts.append(group_label)
         for tick in tick_order:
             if tick not in tick_returns:
                 continue
             parts.append(f"{tick}{self._format_hourly_return_pct(tick_returns[tick])}")
-        if len(parts) == 1:
+        if len(parts) == 1 or (group_label and len(parts) == 2):
             return ""
         return "|".join(parts)
 

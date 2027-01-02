@@ -153,6 +153,7 @@ class TestHourlyReturnRouting:
         fill.assert_not_called()
         binance.assert_called_once_with("BTC", start, end)
         assert series.tick_order == ["BTC"]
+        assert series.tick_markets == {"BTC": "crypto"}
         assert len(series.points) == 1
         assert series.points[0].return_pct == pytest.approx(1.0)
 
@@ -242,6 +243,7 @@ class TestHourlyReturnRouting:
 
         hk_pcts = _pct_by_close(series, "0700.HK")
         kr_pcts = _pct_by_close(series, "005930.KS")
+        assert series.tick_markets == {"0700.HK": "hk", "005930.KS": "kr"}
         assert hk_pcts[hk_cash] == pytest.approx(1.0)
         assert hk_pcts[hk_lunch] == pytest.approx((81.6 / 80.8 - 1.0) * 100.0)
         assert kr_pcts[kr_cash] == pytest.approx(1.0)
