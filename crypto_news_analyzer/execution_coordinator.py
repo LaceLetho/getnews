@@ -43,6 +43,16 @@ from .market_data.market_alerts import (
     format_market_alerts,
     load_market_alert_config,
 )
+from .prompt_documents import inspect_analysis_prompt, load_prompt_text
+from .screening import (
+    attach_source_item_ids,
+    collect_cited_input_ids,
+    compute_screening_metrics,
+    event_records,
+    new_screening_run_id,
+    template_summary_from_text,
+    watchlist_snapshot_payload,
+)
 from .watchlist import (
     WatchlistDocument,
     WatchlistSnapshot,
@@ -1235,6 +1245,7 @@ class MainController:
         }
 
         try:
+            self._reset_analyzer_run_state()
             if preloaded_content_items is not None:
                 all_content_items = preloaded_content_items
                 self.logger.info(f"使用预加载内容项进行分析，共 {len(all_content_items)} 个")
@@ -1261,9 +1272,23 @@ class MainController:
                 len(all_content_items) - len(newly_crawled_items),
             )
 
+            time_window_hours = self._resolve_analysis_time_window_hours(analysis_time_window_hours)
+
             if not all_content_items:
                 self.logger.info("没有内容需要分析")
+                watchlist_snapshot, _used_default_news_focus = self._capture_task_watchlist()
+                run_id = self._persist_screening_run(
+                    content_items=[],
+                    events=[],
+                    time_window_hours=time_window_hours,
+                    watchlist_snapshot=watchlist_snapshot,
+                    market_alerts=None,
+                    failed_batch_count=0,
+                    invalid_sources=[],
+                    complete=True,
+                )
                 result["success"] = True
+                result["screening_run_id"] = run_id
                 return result
 
             all_content_items = sort_content_items_oldest_first(all_content_items)
@@ -1286,26 +1311,33 @@ class MainController:
                 market_alerts=market_alerts,
                 watchlist_version=watchlist_snapshot.version,
             )
-
-            # 分类内容 - 注意这里存储的是 StructuredAnalysisResult 而不是 ContentItem
+            events = attach_source_item_ids(list(analysis_results or []), all_content_items)
             categorized_items = {}
-            analysis_dict = {}
-
-            for item, analysis in zip(all_content_items, analysis_results):
+            for analysis in events:
                 category = analysis.category
-
                 if category not in categorized_items:
                     categorized_items[category] = []
-
-                # 存储 StructuredAnalysisResult 而不是 ContentItem
                 categorized_items[category].append(analysis)
-                analysis_dict[item.id] = analysis
+
+            failed_batch_count = self._analyzer_failed_batch_count()
+            invalid_sources = self._analyzer_invalid_sources()
+            run_id = self._persist_screening_run(
+                content_items=all_content_items,
+                events=events,
+                time_window_hours=time_window_hours,
+                watchlist_snapshot=watchlist_snapshot,
+                market_alerts=market_alerts,
+                failed_batch_count=failed_batch_count,
+                invalid_sources=invalid_sources,
+                complete=failed_batch_count == 0,
+            )
 
             result.update(
                 {
                     "success": True,
                     "categorized_items": categorized_items,
-                    "analysis_results": analysis_dict,
+                    "analysis_results": events,
+                    "screening_run_id": run_id,
                 }
             )
 
@@ -1313,8 +1345,134 @@ class MainController:
             error_msg = f"内容分析阶段失败: {str(e)}"
             self.logger.error(error_msg)
             result["errors"].append(error_msg)
+            try:
+                watchlist_snapshot, _used_default = self._capture_task_watchlist()
+            except Exception:
+                watchlist_snapshot = snapshot_watchlist(
+                    WatchlistDocument(version=0, items=default_watchlist_items())
+                )
+            failed_items = locals().get("all_content_items") or []
+            run_id = self._persist_screening_run(
+                content_items=failed_items if isinstance(failed_items, list) else [],
+                events=[],
+                time_window_hours=self._resolve_analysis_time_window_hours(
+                    analysis_time_window_hours
+                ),
+                watchlist_snapshot=watchlist_snapshot,
+                market_alerts=None,
+                failed_batch_count=max(self._analyzer_failed_batch_count(), 1),
+                invalid_sources=self._analyzer_invalid_sources(),
+                complete=False,
+            )
+            result["screening_run_id"] = run_id
 
         return result
+
+    def _resolve_analysis_time_window_hours(self, analysis_time_window_hours: Optional[int]) -> int:
+        """Return the analysis time window, falling back to config or 24 hours."""
+        if isinstance(analysis_time_window_hours, int) and analysis_time_window_hours > 0:
+            return analysis_time_window_hours
+        if self.config_manager is not None:
+            try:
+                configured = self.config_manager.get_time_window_hours()
+                if isinstance(configured, int) and configured > 0:
+                    return configured
+            except Exception:
+                pass
+        return 24
+
+    def _reset_analyzer_run_state(self) -> None:
+        """Clear per-run analyzer attribution so a later task cannot reuse fallback state."""
+        if self.llm_analyzer is None:
+            return
+        if hasattr(self.llm_analyzer, "_last_used_model"):
+            self.llm_analyzer._last_used_model = None
+
+    def _analyzer_failed_batch_count(self) -> int:
+        """Return the last analysis failed-batch count when the analyzer exposes it."""
+        failed = getattr(self.llm_analyzer, "last_failed_batch_count", 0)
+        return failed if isinstance(failed, int) and failed >= 0 else 0
+
+    def _analyzer_invalid_sources(self) -> List[Any]:
+        """Return invalid source refs recorded by the last analysis."""
+        invalid = getattr(self.llm_analyzer, "last_invalid_sources", [])
+        return list(invalid) if isinstance(invalid, list) else []
+
+    def _analysis_model_name(self) -> Optional[str]:
+        """Return the model name used by the last analysis when available."""
+        if self.llm_analyzer is None:
+            return None
+        getter = getattr(self.llm_analyzer, "get_model_info", None)
+        if not callable(getter):
+            return None
+        try:
+            model_info = getter()
+        except Exception:
+            return None
+        return model_info if isinstance(model_info, str) else None
+
+    def _analysis_template_summary(self) -> Dict[str, Any]:
+        """Summarize the effective analysis template without storing its body."""
+        prompt_path = getattr(self.llm_analyzer, "analysis_prompt_path", None)
+        if prompt_path is None:
+            prompt_path = "prompts/analysis_prompt.md"
+        try:
+            overlay = inspect_analysis_prompt(load_prompt_text(prompt_path))
+            return template_summary_from_text(overlay.text, overlay.needs_review)
+        except Exception as exc:
+            self.logger.warning("读取分析模板摘要失败: %s", exc)
+            return {"needs_review": None, "char_count": 0, "sha256": ""}
+
+    def _persist_screening_run(
+        self,
+        *,
+        content_items: List[ContentItem],
+        events: List[Any],
+        time_window_hours: int,
+        watchlist_snapshot: WatchlistSnapshot,
+        market_alerts: Optional[str],
+        failed_batch_count: int,
+        invalid_sources: List[Any],
+        complete: bool,
+    ) -> Optional[str]:
+        """Write one screening run. Persistence failures only warn."""
+        if self.data_manager is None or not hasattr(self.data_manager, "save_screening_run"):
+            return None
+
+        cited_ids = collect_cited_input_ids(events)
+        metrics = compute_screening_metrics(
+            len(content_items),
+            len(events),
+            cited_ids,
+            failed_batch_count=failed_batch_count,
+            complete=complete,
+        )
+        run_id = new_screening_run_id()
+        payload = {
+            "id": run_id,
+            "time_window_hours": time_window_hours,
+            "model": self._analysis_model_name(),
+            "watchlist_version": watchlist_snapshot.version,
+            "watchlist_snapshot": watchlist_snapshot_payload(watchlist_snapshot),
+            "template_summary": self._analysis_template_summary(),
+            "market_alerts": market_alerts,
+            "input_ids": [item.id for item in content_items if getattr(item, "id", None)],
+            "events": event_records(events),
+            "invalid_sources": list(invalid_sources),
+            "failed_batch_count": failed_batch_count,
+            "input_count": metrics["input_count"],
+            "event_count": metrics["event_count"],
+            "compression_rate": metrics["compression_rate"],
+            "source_coverage": metrics["source_coverage"],
+            "complete": metrics["complete"],
+            "counted_as_evaluation": metrics["counted_as_evaluation"],
+        }
+        try:
+            self.data_manager.save_screening_run(payload)
+            return run_id
+        except Exception as exc:
+            self.logger.warning("写入筛选记录失败: %s", exc)
+            return None
 
     def _capture_task_watchlist(self) -> tuple[WatchlistSnapshot, bool]:
         """Read the watchlist once for this task, falling back when storage fails."""

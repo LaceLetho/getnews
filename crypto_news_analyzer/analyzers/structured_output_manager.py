@@ -6,10 +6,11 @@
 
 import json
 import logging
-from typing import Dict, Any, List, Optional, Union
+from typing import Dict, Any, List, Optional, Sequence, Union
 from dataclasses import dataclass
 from pathlib import Path
 from pydantic import BaseModel, Field, field_validator, model_validator, ValidationError
+from pydantic.json_schema import SkipJsonSchema
 from enum import Enum
 
 from ..prompt_documents import load_effective_analysis_prompt
@@ -113,6 +114,16 @@ class StructuredAnalysisResult(BaseModel):
     tick: List[str] = Field(
         default_factory=list,
         description="Stock or crypto tickers strongly related to this result",
+    )
+    source_item_ids: SkipJsonSchema[List[str]] = Field(
+        default_factory=list,
+        exclude=True,
+        description="Internal ContentItem IDs resolved from the current batch",
+    )
+    invalid_sources: SkipJsonSchema[List[Any]] = Field(
+        default_factory=list,
+        exclude=True,
+        description="Internal unresolved source refs from the current batch",
     )
 
     @model_validator(mode="before")
@@ -363,22 +374,37 @@ class IndexedBatchAnalysisResult(BaseModel):
 
 def resolve_indexed_analysis_results(
     results: List[Any],
-    source_urls: List[str],
+    sources: Sequence[Any],
+    invalid_sources: Optional[List[Any]] = None,
 ) -> List[StructuredAnalysisResult]:
-    """按当前批次的消息编号把来源回填成输入里的原文 URL。"""
-    url_by_number = {
-        index: url for index, url in enumerate(source_urls, start=1) if isinstance(url, str) and url
-    }
-    known_urls = set(url_by_number.values())
+    """按当前批次的消息编号同时回填 ContentItem.id 和原文 URL。"""
+    batch_items = _normalize_batch_sources(sources)
+    item_by_number = {item["index"]: item for item in batch_items if item["url"]}
+    items_by_url: Dict[str, List[Dict[str, Any]]] = {}
+    for item in batch_items:
+        url = item["url"]
+        if url:
+            items_by_url.setdefault(url, []).append(item)
     resolved: List[StructuredAnalysisResult] = []
 
     for result in results:
         resolved_urls: List[str] = []
+        resolved_ids: List[str] = []
+        result_invalid: List[Any] = []
         for ref in _collect_source_refs(result):
-            resolved_url = _resolve_source_ref(ref, url_by_number, known_urls)
-            if resolved_url is None or resolved_url in resolved_urls:
+            matches = _resolve_source_ref_items(ref, item_by_number, items_by_url)
+            if not matches:
+                result_invalid.append(ref)
+                if invalid_sources is not None:
+                    invalid_sources.append(ref)
                 continue
-            resolved_urls.append(resolved_url)
+            for match in matches:
+                url = match["url"]
+                item_id = match["id"]
+                if url and url not in resolved_urls:
+                    resolved_urls.append(url)
+                if item_id and item_id not in resolved_ids:
+                    resolved_ids.append(item_id)
 
         if not resolved_urls:
             logger.warning(
@@ -397,6 +423,8 @@ def resolve_indexed_analysis_results(
                 body=result.body,
                 source=resolved_urls,
                 tick=normalize_tick_list(getattr(result, "tick", [])),
+                source_item_ids=resolved_ids,
+                invalid_sources=result_invalid,
             )
         )
 
@@ -414,18 +442,39 @@ def _collect_source_refs(result: Any) -> List[Any]:
     return refs
 
 
-def _resolve_source_ref(
+def _normalize_batch_sources(sources: Sequence[Any]) -> List[Dict[str, Any]]:
+    """Normalize URL strings or ContentItem-like objects into batch index records."""
+    batch_items: List[Dict[str, Any]] = []
+    for index, source in enumerate(sources, start=1):
+        if isinstance(source, str):
+            url = source.strip()
+            batch_items.append({"index": index, "id": None, "url": url or None})
+            continue
+        raw_url = getattr(source, "url", None)
+        item_id = getattr(source, "id", None)
+        batch_items.append(
+            {
+                "index": index,
+                "id": item_id if isinstance(item_id, str) and item_id else None,
+                "url": raw_url.strip() if isinstance(raw_url, str) and raw_url.strip() else None,
+            }
+        )
+    return batch_items
+
+
+def _resolve_source_ref_items(
     ref: Any,
-    url_by_number: Dict[int, str],
-    known_urls: set,
-) -> Optional[str]:
+    item_by_number: Dict[int, Dict[str, Any]],
+    items_by_url: Dict[str, List[Dict[str, Any]]],
+) -> List[Dict[str, Any]]:
     if isinstance(ref, str) and ref.isdigit():
         ref = int(ref)
     if isinstance(ref, int) and not isinstance(ref, bool):
-        return url_by_number.get(ref)
-    if isinstance(ref, str) and ref in known_urls:
-        return ref
-    return None
+        match = item_by_number.get(ref)
+        return [match] if match is not None else []
+    if isinstance(ref, str):
+        return list(items_by_url.get(ref, []))
+    return []
 
 
 def _value_is_source_index(value: Any) -> bool:
