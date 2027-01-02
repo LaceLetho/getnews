@@ -696,3 +696,73 @@ def test_analyze_send_failure_message_includes_screening_rates():
     assert "分析完成但报告发送失败" in sent_messages[-1]
     assert "压缩率: 0.0%" in sent_messages[-1]
     assert "原文覆盖率: 100.0%" in sent_messages[-1]
+
+
+def test_analyze_exception_notification_includes_unavailable_rates():
+    coordinator = _CoordinatorStub(None)
+
+    def _raise_analyze(chat_id, hours):
+        raise RuntimeError("analyze exploded")
+
+    coordinator.analyze_by_time_window = _raise_analyze
+
+    sent_messages = []
+    handler = TelegramCommandHandler(
+        bot_token="token",
+        execution_coordinator=coordinator,
+        config=TelegramCommandConfig(),
+    )
+    handler._send_message_sync = lambda chat_id, message: sent_messages.append(message)
+    handler._log_command_execution = lambda *args, **kwargs: None
+
+    handler._execute_analyze_and_notify(
+        user_id="1",
+        username="tester",
+        chat_id="chat_1",
+        hours=2,
+        window_description="最近 2 小时",
+    )
+
+    assert sent_messages
+    assert "分析执行异常" in sent_messages[-1]
+    assert "analyze exploded" in sent_messages[-1]
+    assert "压缩率: 不可用" in sent_messages[-1]
+    assert "原文覆盖率: 不可用" in sent_messages[-1]
+    assert "漏报率" not in sent_messages[-1]
+
+
+def test_analyze_send_exception_keeps_existing_rates_in_fallback():
+    coordinator = _CoordinatorStub(None)
+    coordinator._analyze_result = {
+        "success": True,
+        "report_content": "# report",
+        "items_processed": 2,
+        "execution_id": "exec_1",
+        "errors": [],
+        "compression_rate": 0.5,
+        "source_coverage": 1.0,
+    }
+    coordinator.telegram_sender.send_report_to_chat.side_effect = RuntimeError("send exploded")
+
+    sent_messages = []
+    handler = TelegramCommandHandler(
+        bot_token="token",
+        execution_coordinator=coordinator,
+        config=TelegramCommandConfig(),
+    )
+    handler._send_message_sync = lambda chat_id, message: sent_messages.append(message)
+    handler._log_command_execution = lambda *args, **kwargs: None
+
+    handler._execute_analyze_and_notify(
+        user_id="1",
+        username="tester",
+        chat_id="chat_1",
+        hours=2,
+        window_description="最近 2 小时",
+    )
+
+    assert sent_messages
+    assert "分析执行异常" in sent_messages[-1]
+    assert "send exploded" in sent_messages[-1]
+    assert "压缩率: 50.0%" in sent_messages[-1]
+    assert "原文覆盖率: 100.0%" in sent_messages[-1]

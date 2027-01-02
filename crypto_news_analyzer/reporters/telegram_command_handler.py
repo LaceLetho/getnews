@@ -1625,6 +1625,7 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
             f"chat_id={chat_id}, 时间窗口={hours}小时"
         )
 
+        result: Optional[Dict[str, Any]] = None
         try:
             result = self.execution_coordinator.analyze_by_time_window(chat_id, hours)
 
@@ -1736,7 +1737,11 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
             self.logger.error(error_msg, exc_info=True)
 
             try:
-                notification = f"❌ *分析执行异常*\n\n{str(e)}"
+                rate_lines = format_screening_rate_lines(
+                    result.get("compression_rate") if isinstance(result, dict) else None,
+                    result.get("source_coverage") if isinstance(result, dict) else None,
+                )
+                notification = f"❌ *分析执行异常*\n\n{rate_lines}\n\n{str(e)}"
                 self._send_message_sync(chat_id, notification)
             except Exception as notify_error:
                 self.logger.error(f"发送错误通知失败: {str(notify_error)}")
