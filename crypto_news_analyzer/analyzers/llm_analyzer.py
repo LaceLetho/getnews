@@ -905,7 +905,7 @@ class LLMAnalyzer:
                 "「相对 XXX」表示该标的同期涨跌减去基准 XXX 的涨跌，基准以各行写出的代码为准；"
                 "基准自身不写相对。"
                 "「优先」表示波动达到更高门槛。"
-                "行末「北京时间」后的日期时间是该行情时刻。"
+                "「北京时间」后的起止时间是该段行情的开始和结束时刻。"
             )
             prompt_parts.append(market_alerts)
             prompt_parts.append("")

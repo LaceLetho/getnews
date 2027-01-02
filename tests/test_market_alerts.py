@@ -819,9 +819,11 @@ class TestAlertFormatting:
         lines = [line for line in text.splitlines() if line.strip()]
         assert len(lines) <= 10
         assert len({alert.symbol for alert in result.alerts}) == len(result.alerts)
-        beijing_stamp = window_end.astimezone(BEIJING).strftime("%m-%d %H:%M")
-        assert f"北京时间 {beijing_stamp}" in text
+        beijing_end = window_end.astimezone(BEIJING).strftime("%m-%d %H:%M")
+        assert f"至 {beijing_end}" in text
+        assert "北京时间" in text
         assert "相对 BTC" in text
+        assert all("1h" not in line and "3h" not in line and "6h" not in line for line in lines)
 
     def test_formats_relative_baseline_from_config_and_explains_priority(self) -> None:
         fake = FakeMarketData()
@@ -864,8 +866,9 @@ class TestAlertFormatting:
         assert "相对 QQQ" not in text
         btc_line = next(line for line in text.splitlines() if line.startswith("BTC "))
         assert "相对" not in btc_line
-        beijing_stamp = window_end.astimezone(BEIJING).strftime("%m-%d %H:%M")
-        assert f"北京时间 {beijing_stamp}" in text
+        beijing_end = window_end.astimezone(BEIJING).strftime("%m-%d %H:%M")
+        assert f"至 {beijing_end}" in text
+        assert "北京时间" in text
         if any(alert.priority for alert in result.alerts):
             assert "优先（波动达到更高门槛）" in text
 
@@ -908,11 +911,14 @@ class TestAlertFormatting:
 
         assert text is not None
         assert (
-            "META 6h -1.52% 相对 QQQ -0.54% 优先（波动达到更高门槛） 北京时间 01-02 13:00" in text
+            "META -1.52% 相对 QQQ -0.54% 优先（波动达到更高门槛） "
+            "北京时间 01-02 07:00 至 01-02 13:00" in text
         )
         btc_line = next(line for line in text.splitlines() if line.startswith("BTC "))
-        assert btc_line == "BTC 1h -2.09% 北京时间 01-02 13:00"
+        assert btc_line == "BTC -2.09% 北京时间 01-02 12:00 至 01-02 13:00"
         assert "相对" not in btc_line
+        assert "1h" not in text
+        assert "6h" not in text
 
     def test_formats_relative_baseline_from_config_when_alert_omits_symbol(self) -> None:
         close_time = datetime(2026, 1, 2, 5, 0, tzinfo=UTC)
@@ -937,4 +943,4 @@ class TestAlertFormatting:
             config=MarketAlertConfig(us_benchmark_symbol="SPY"),
         )
 
-        assert text == "NVDA 1h +3.20% 相对 SPY +2.10% 北京时间 01-02 13:00"
+        assert text == "NVDA +3.20% 相对 SPY +2.10% 北京时间 01-02 12:00 至 01-02 13:00"

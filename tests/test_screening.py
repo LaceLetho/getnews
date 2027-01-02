@@ -571,6 +571,7 @@ def test_batches_retries_and_fallback_receive_watchlist_and_alerts_outside_stati
         assert "相对 XXX" in prompt
         assert "更高门槛" in prompt
         assert "北京时间" in prompt
+        assert "起止时间" in prompt
     for prompt in captured_system:
         assert "Nvidia" not in prompt
         assert "NVDA 1h +3.2%" not in prompt
@@ -753,4 +754,5 @@ def test_market_alerts_are_injected_even_when_market_summary_is_disabled(
     assert "BTC 1h +2.8%" in captured[0]
     assert "「优先」表示波动达到更高门槛" in captured[0]
     assert "北京时间" in captured[0]
+    assert "起止时间" in captured[0]
     assert "# Current Market Context" not in captured[0]

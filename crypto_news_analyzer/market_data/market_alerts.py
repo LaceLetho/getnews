@@ -367,7 +367,7 @@ def format_market_alerts(
     max_lines: int = 10,
     config: Optional[MarketAlertConfig] = None,
 ) -> Optional[str]:
-    """Format alerts as Beijing-time lines, or ``None`` when the section is omitted.
+    """Format alerts as Beijing-time start/end lines, or ``None`` when omitted.
 
     Args:
         result: Detection result.
@@ -1050,11 +1050,16 @@ def _resolved_benchmark_symbol(
     return None
 
 
+def _format_beijing_range(close_time: datetime, period_hours: int) -> str:
+    end = _as_utc(close_time).astimezone(BEIJING_TZ)
+    start = end - timedelta(hours=period_hours)
+    return f"{start.strftime('%m-%d %H:%M')} 至 {end.strftime('%m-%d %H:%M')}"
+
+
 def _format_alert_line(
     alert: MarketAlert,
     settings: Optional[MarketAlertConfig] = None,
 ) -> str:
-    stamp = alert.close_time.astimezone(BEIJING_TZ).strftime("%m-%d %H:%M")
     signed = f"{alert.own_return_pct:+.2f}%"
     priority = " 优先（波动达到更高门槛）" if alert.priority else ""
     relative = ""
@@ -1065,7 +1070,8 @@ def _format_alert_line(
             relative = f" 相对 {benchmark_symbol} {signed_relative}"
         else:
             relative = f" 相对 {signed_relative}"
-    return f"{alert.symbol} {alert.period_hours}h {signed}{relative}{priority} " f"北京时间 {stamp}"
+    window = _format_beijing_range(alert.close_time, alert.period_hours)
+    return f"{alert.symbol} {signed}{relative}{priority} 北京时间 {window}"
 
 
 def _session_for_market(market: str, close_time: datetime) -> str:
