@@ -662,3 +662,284 @@ def test_llm_logs_page_shows_fetch_error():
     assert page.status_code == 200
     assert "analysis 不可达" in page.text
     assert "===== raw =====" not in page.text
+
+
+def _watchlist_client(tmp_path: Path):
+    data_manager = DataManager(StorageConfig(database_path=str(tmp_path / "watchlist-console.db")))
+    storage = ConsoleStorage(data_manager, SQLiteDataSourceRepository(data_manager))
+    client = _client(storage)
+    return client, storage, data_manager
+
+
+def _watchlist_payload(document):
+    return [item.to_dict() for item in document.items]
+
+
+def _item_named(items, name):
+    matches = [item for item in items if item.name == name]
+    assert len(matches) == 1, f"expected one item named {name}"
+    return matches[0]
+
+
+def test_watchlist_page_requires_login_and_lists_defaults(tmp_path: Path):
+    client, storage, data_manager = _watchlist_client(tmp_path)
+    try:
+        locked = client.get("/watchlist", follow_redirects=False)
+        assert locked.status_code == 303
+        assert locked.headers["location"] == "/login"
+
+        _login(client)
+        page = client.get("/watchlist")
+        assert page.status_code == 200
+        assert "观察名单" in page.text
+        assert "Nvidia" in page.text
+        assert "QQQ" in page.text
+        assert 'href="/watchlist"' in client.get("/").text
+        assert "setInterval" not in page.text
+        assert "yahoo" not in page.text.lower()
+        assert "binance" not in page.text.lower()
+        document = storage.get_watchlist()
+        assert f"当前版本 {document.version}" in page.text
+    finally:
+        data_manager.close()
+
+
+def test_watchlist_save_updates_aliases_and_independent_toggles(tmp_path: Path):
+    client, storage, data_manager = _watchlist_client(tmp_path)
+    try:
+        _login(client)
+        document = storage.get_watchlist()
+        items = _watchlist_payload(document)
+        nvidia = next(item for item in items if item["symbol"] == "NVDA")
+        nvidia["aliases"] = ["英伟达"]
+        nvidia["news_enabled"] = True
+        nvidia["market_enabled"] = False
+        qqq = next(item for item in items if item["symbol"] == "QQQ")
+        qqq["news_enabled"] = False
+        qqq["market_enabled"] = True
+
+        saved = client.post(
+            "/watchlist",
+            data={
+                "action": "save",
+                "version": str(document.version),
+                "items_json": json.dumps(items),
+            },
+            follow_redirects=True,
+        )
+        assert saved.status_code == 200
+        assert "观察名单已保存" in saved.text
+        latest = storage.get_watchlist()
+        saved_nvidia = _item_named(latest.items, "Nvidia")
+        saved_qqq = _item_named(latest.items, "QQQ")
+        assert saved_nvidia.aliases == ("英伟达",)
+        assert saved_nvidia.news_enabled is True
+        assert saved_nvidia.market_enabled is False
+        assert saved_qqq.news_enabled is False
+        assert saved_qqq.market_enabled is True
+        assert "英伟达" in saved.text
+    finally:
+        data_manager.close()
+
+
+def test_watchlist_batch_add_dedupes_and_keeps_existing_settings(tmp_path: Path):
+    client, storage, data_manager = _watchlist_client(tmp_path)
+    try:
+        _login(client)
+        document = storage.get_watchlist()
+        items = _watchlist_payload(document)
+        nvidia = next(item for item in items if item["symbol"] == "NVDA")
+        nvidia["aliases"] = ["GPU"]
+        nvidia["news_enabled"] = False
+        nvidia["market_enabled"] = True
+
+        drafted = client.post(
+            "/watchlist",
+            data={
+                "action": "batch_add",
+                "version": str(document.version),
+                "items_json": json.dumps(items),
+                "batch_market": "us",
+                "batch_codes": "NVDA, TSLA\nNVDA",
+            },
+        )
+        assert drafted.status_code == 200
+        assert "已加入 1 个代码" in drafted.text
+        assert "已跳过" in drafted.text
+        assert "NVDA" in drafted.text
+        assert "Watchlist item" not in drafted.text
+        assert "TSLA" in drafted.text
+        assert "GPU" in drafted.text
+        unchanged = storage.get_watchlist()
+        assert unchanged.version == document.version
+        assert all(item.symbol != "TSLA" for item in unchanged.items)
+
+        saved = client.post(
+            "/watchlist",
+            data={
+                "action": "save",
+                "version": str(document.version),
+                "items_json": json.dumps(
+                    items
+                    + [
+                        {
+                            "id": "wl-tsla",
+                            "name": "TSLA",
+                            "aliases": [],
+                            "market": "us",
+                            "symbol": "TSLA",
+                            "news_enabled": True,
+                            "market_enabled": True,
+                        }
+                    ]
+                ),
+            },
+            follow_redirects=True,
+        )
+        assert "观察名单已保存" in saved.text
+        latest = storage.get_watchlist()
+        saved_nvidia = _item_named(latest.items, "Nvidia")
+        assert saved_nvidia.aliases == ("GPU",)
+        assert saved_nvidia.news_enabled is False
+        assert saved_nvidia.market_enabled is True
+        assert any(item.symbol == "TSLA" for item in latest.items)
+    finally:
+        data_manager.close()
+
+
+def test_watchlist_invalid_save_keeps_draft_and_item_errors(tmp_path: Path):
+    client, storage, data_manager = _watchlist_client(tmp_path)
+    try:
+        _login(client)
+        document = storage.get_watchlist()
+        items = _watchlist_payload(document)
+        items.append(
+            {
+                "id": "wl-broken",
+                "name": "Broken Co",
+                "aliases": [],
+                "market": "us",
+                "symbol": "",
+                "news_enabled": True,
+                "market_enabled": True,
+            }
+        )
+        items[0]["name"] = ""
+
+        failed = client.post(
+            "/watchlist",
+            data={
+                "action": "save",
+                "version": str(document.version),
+                "items_json": json.dumps(items),
+            },
+        )
+        assert failed.status_code == 422
+        assert "草稿已保留" in failed.text
+        assert "Broken Co：开启行情监控时需要代码" in failed.text
+        assert "名称不能为空" in failed.text
+        assert "Watchlist item" not in failed.text
+        latest = storage.get_watchlist()
+        assert latest.version == document.version
+        assert all(item.id != "wl-broken" for item in latest.items)
+
+        bad_aliases = _watchlist_payload(document)
+        bad_aliases[0]["aliases"] = 123
+        bad_aliases[0]["name"] = "Alias Draft"
+        alias_failed = client.post(
+            "/watchlist",
+            data={
+                "action": "save",
+                "version": str(document.version),
+                "items_json": json.dumps(bad_aliases),
+            },
+        )
+        assert alias_failed.status_code == 422
+        assert "草稿已保留" in alias_failed.text
+        assert "Alias Draft" in alias_failed.text
+        assert "别名必须是列表" in alias_failed.text
+        latest = storage.get_watchlist()
+        assert latest.version == document.version
+        assert all(item.name != "Alias Draft" for item in latest.items)
+    finally:
+        data_manager.close()
+
+
+def test_watchlist_stale_version_asks_to_refresh(tmp_path: Path):
+    client, storage, data_manager = _watchlist_client(tmp_path)
+    try:
+        _login(client)
+        document = storage.get_watchlist()
+        first_items = _watchlist_payload(document)[:1]
+        saved = client.post(
+            "/watchlist",
+            data={
+                "action": "save",
+                "version": str(document.version),
+                "items_json": json.dumps(first_items),
+            },
+            follow_redirects=True,
+        )
+        assert "观察名单已保存" in saved.text
+
+        stale = client.post(
+            "/watchlist",
+            data={
+                "action": "save",
+                "version": str(document.version),
+                "items_json": json.dumps(_watchlist_payload(document)),
+            },
+        )
+        assert stale.status_code == 409
+        assert "请刷新" in stale.text
+        assert "Nvidia" in stale.text
+        latest = storage.get_watchlist()
+        assert latest.version == document.version + 1
+        assert len(latest.items) == 1
+    finally:
+        data_manager.close()
+
+
+def test_watchlist_pause_and_empty_save_do_not_refill_defaults(tmp_path: Path):
+    client, storage, data_manager = _watchlist_client(tmp_path)
+    try:
+        _login(client)
+        document = storage.get_watchlist()
+        items = _watchlist_payload(document)
+        nvidia = next(item for item in items if item["symbol"] == "NVDA")
+        nvidia["news_enabled"] = False
+        nvidia["market_enabled"] = False
+
+        paused = client.post(
+            "/watchlist",
+            data={
+                "action": "save",
+                "version": str(document.version),
+                "items_json": json.dumps(items),
+            },
+            follow_redirects=True,
+        )
+        assert "观察名单已保存" in paused.text
+        latest = storage.get_watchlist()
+        saved_nvidia = _item_named(latest.items, "Nvidia")
+        assert saved_nvidia.news_enabled is False
+        assert saved_nvidia.market_enabled is False
+        assert "已暂停" in paused.text
+
+        cleared = client.post(
+            "/watchlist",
+            data={
+                "action": "save",
+                "version": str(latest.version),
+                "items_json": "[]",
+            },
+            follow_redirects=True,
+        )
+        assert "观察名单已保存" in cleared.text
+        empty = storage.get_watchlist()
+        assert empty.items == ()
+        page = client.get("/watchlist")
+        assert "名单是空的" in page.text
+        assert storage.get_watchlist().items == ()
+    finally:
+        data_manager.close()

@@ -1,0 +1,275 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>观察名单</h1>
+<p class="lede">一次维护新闻关注和行情监控。保存后下一次分析生效。本页不抓取行情，也不会自动刷新。</p>
+{% if flash %}<p class="banner ok">{{ flash }}</p>{% endif %}
+{% if flash_error %}<p class="banner error">{{ flash_error }}</p>{% endif %}
+{% if list_error %}<p class="banner error">{{ list_error }}</p>{% endif %}
+{% if error %}<p class="banner error" id="watchlist-error">{{ error }}</p>{% endif %}
+{% if refresh_required %}
+<p class="banner error">请刷新页面以载入最新名单，当前草稿仍保留在下方。</p>
+<p><a class="refresh-link" href="/watchlist">刷新名单</a></p>
+{% endif %}
+{% for note in notes %}
+<p class="banner ok">{{ note }}</p>
+{% endfor %}
+{% if unsaved %}<p class="banner warn" id="unsaved-banner">有未保存的修改。</p>{% endif %}
+{% if item_errors %}
+<ul class="item-error-list" id="item-error-list">
+  {% for item_error in item_errors %}
+  <li>{{ item_error.message }}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+<p class="watchlist-meta">当前版本 {{ version }} · 共 <span id="watchlist-count">{{ items|length }}</span> 项</p>
+
+<section class="panel">
+  <h2>按市场粘贴代码</h2>
+  <p class="lede">同一市场里已有的代码会跳过，并保留原来的名称、别名和开关。</p>
+  <form method="post" action="/watchlist" class="stack" id="batch-form">
+    <input type="hidden" name="action" value="batch_add">
+    <input type="hidden" name="version" value="{{ version }}">
+    <textarea hidden name="items_json" id="batch-items-json">{{ items|tojson }}</textarea>
+    <div class="grid">
+      <label>
+        市场
+        <select name="batch_market" id="batch-market">
+          {% for value, label in markets %}
+          <option value="{{ value }}" {% if batch_market == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>
+        代码
+        <textarea name="batch_codes" id="batch-codes" rows="3" placeholder="NVDA, AMD 或每行一个">{{ batch_codes }}</textarea>
+      </label>
+    </div>
+    <button type="submit">加入草稿</button>
+  </form>
+</section>
+
+<section class="watchlist-toolbar">
+  <label>
+    搜索
+    <input type="search" id="watchlist-search" placeholder="名称、别名、代码或市场">
+  </label>
+  <button type="button" class="secondary" id="add-item">添加名称条目</button>
+</section>
+
+<form method="post" action="/watchlist" id="watchlist-form">
+  <input type="hidden" name="action" value="save">
+  <input type="hidden" name="version" id="watchlist-version" value="{{ version }}">
+  <textarea hidden name="items_json" id="save-items-json">{{ items|tojson }}</textarea>
+  <input type="hidden" name="batch_market" id="save-batch-market" value="{{ batch_market }}">
+  <input type="hidden" name="batch_codes" id="save-batch-codes" value="{{ batch_codes }}">
+
+  <div class="watchlist-list" id="watchlist-list">
+    {% for item in items %}
+    <article class="watch-item{% if item.paused %} is-paused{% endif %}{% if item.error %} has-error{% endif %}"
+             data-id="{{ item.id }}"
+             data-search="{{ item.name }} {{ item.aliases_text }} {{ item.symbol }} {{ item.market }}">
+      <div class="watch-item-head">
+        <strong class="watch-item-title">{{ item.name or "未命名" }}</strong>
+        <span class="badge status-unknown watch-paused-label"{% if not item.paused %} hidden{% endif %}>已暂停</span>
+      </div>
+      {% if item.error %}<p class="banner error item-error">{{ item.error }}</p>{% endif %}
+      <div class="watch-grid">
+        <label>
+          名称
+          <input data-field="name" value="{{ item.name }}">
+        </label>
+        <label>
+          别名
+          <input data-field="aliases" value="{{ item.aliases_text }}" placeholder="用逗号分隔">
+        </label>
+        <label>
+          市场
+          <select data-field="market">
+            {% for value, label in markets %}
+            <option value="{{ value }}" {% if item.market == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>
+          代码
+          <input data-field="symbol" value="{{ item.symbol }}" placeholder="可留空">
+        </label>
+      </div>
+      <div class="watch-toggles">
+        <label class="check">
+          <input type="checkbox" data-field="news_enabled" {% if item.news_enabled %}checked{% endif %}>
+          新闻
+        </label>
+        <label class="check">
+          <input type="checkbox" data-field="market_enabled" {% if item.market_enabled %}checked{% endif %}>
+          行情
+        </label>
+        <button type="button" class="secondary pause-item">{% if item.paused %}恢复{% else %}暂停{% endif %}</button>
+        <button type="button" class="danger delete-item">删除</button>
+      </div>
+    </article>
+    {% else %}
+    <p class="empty" id="watchlist-empty">名单是空的。可以粘贴代码，或添加只填名称的条目。</p>
+    {% endfor %}
+  </div>
+
+  <div class="watchlist-save">
+    <button type="submit">保存名单</button>
+  </div>
+</form>
+
+<template id="watch-item-template">
+  <article class="watch-item" data-id="" data-search="">
+    <div class="watch-item-head">
+      <strong class="watch-item-title">未命名</strong>
+      <span class="badge status-unknown watch-paused-label" hidden>已暂停</span>
+    </div>
+    <div class="watch-grid">
+      <label>名称 <input data-field="name" value=""></label>
+      <label>别名 <input data-field="aliases" value="" placeholder="用逗号分隔"></label>
+      <label>
+        市场
+        <select data-field="market">
+          {% for value, label in markets %}
+          <option value="{{ value }}">{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>代码 <input data-field="symbol" value="" placeholder="可留空"></label>
+    </div>
+    <div class="watch-toggles">
+      <label class="check"><input type="checkbox" data-field="news_enabled" checked> 新闻</label>
+      <label class="check"><input type="checkbox" data-field="market_enabled"> 行情</label>
+      <button type="button" class="secondary pause-item">暂停</button>
+      <button type="button" class="danger delete-item">删除</button>
+    </div>
+  </article>
+</template>
+
+<script>
+  const list = document.getElementById("watchlist-list");
+  const search = document.getElementById("watchlist-search");
+  const template = document.getElementById("watch-item-template");
+  const saveForm = document.getElementById("watchlist-form");
+  const batchForm = document.getElementById("batch-form");
+  const marketLabels = {
+    {% for value, label in markets %}
+    "{{ value }}": "{{ label }}",
+    {% endfor %}
+  };
+
+  function field(row, name) {
+    return row.querySelector(`[data-field="${name}"]`);
+  }
+
+  function aliasesFromText(text) {
+    return String(text || "").split(",").map((part) => part.trim()).filter(Boolean);
+  }
+
+  function collectItems() {
+    return Array.from(list.querySelectorAll(".watch-item")).map((row) => ({
+      id: row.dataset.id,
+      name: field(row, "name").value,
+      aliases: aliasesFromText(field(row, "aliases").value),
+      market: field(row, "market").value,
+      symbol: field(row, "symbol").value,
+      news_enabled: field(row, "news_enabled").checked,
+      market_enabled: field(row, "market_enabled").checked,
+    }));
+  }
+
+  function syncSearchIndex(row) {
+    const parts = [
+      field(row, "name").value,
+      field(row, "aliases").value,
+      field(row, "symbol").value,
+      field(row, "market").value,
+      marketLabels[field(row, "market").value] || "",
+    ];
+    row.dataset.search = parts.join(" ");
+    row.querySelector(".watch-item-title").textContent = field(row, "name").value || "未命名";
+    const paused = !field(row, "news_enabled").checked && !field(row, "market_enabled").checked;
+    row.classList.toggle("is-paused", paused);
+    row.querySelector(".watch-paused-label").hidden = !paused;
+    row.querySelector(".pause-item").textContent = paused ? "恢复" : "暂停";
+  }
+
+  function applySearch() {
+    const query = search.value.trim().toLowerCase();
+    list.querySelectorAll(".watch-item").forEach((row) => {
+      const haystack = (row.dataset.search || "").toLowerCase();
+      row.hidden = Boolean(query) && !haystack.includes(query);
+    });
+  }
+
+  function fillDraft(targetId) {
+    document.getElementById(targetId).value = JSON.stringify(collectItems());
+  }
+
+  function bindRow(row) {
+    row.querySelectorAll("input, select").forEach((node) => {
+      node.addEventListener("input", () => syncSearchIndex(row));
+      node.addEventListener("change", () => syncSearchIndex(row));
+    });
+    row.querySelector(".pause-item").addEventListener("click", () => {
+      const news = field(row, "news_enabled");
+      const market = field(row, "market_enabled");
+      const paused = !news.checked && !market.checked;
+      if (paused) {
+        news.checked = row.dataset.prevNews !== "0";
+        market.checked = row.dataset.prevMarket === "1" && Boolean(field(row, "symbol").value.trim());
+        if (!news.checked && !market.checked) {
+          news.checked = true;
+        }
+      } else {
+        row.dataset.prevNews = news.checked ? "1" : "0";
+        row.dataset.prevMarket = market.checked ? "1" : "0";
+        news.checked = false;
+        market.checked = false;
+      }
+      syncSearchIndex(row);
+    });
+    row.querySelector(".delete-item").addEventListener("click", () => {
+      const name = field(row, "name").value || field(row, "symbol").value || "这一项";
+      if (!confirm(`删除 ${name}？删除会在保存后生效。`)) {
+        return;
+      }
+      row.remove();
+      document.getElementById("watchlist-count").textContent = String(list.querySelectorAll(".watch-item").length);
+    });
+    syncSearchIndex(row);
+  }
+
+  list.querySelectorAll(".watch-item").forEach(bindRow);
+  search.addEventListener("input", applySearch);
+
+  document.getElementById("add-item").addEventListener("click", () => {
+    const empty = document.getElementById("watchlist-empty");
+    if (empty) empty.remove();
+    const row = template.content.firstElementChild.cloneNode(true);
+    row.dataset.id = `wl-${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    field(row, "market").value = document.getElementById("batch-market").value;
+    list.appendChild(row);
+    bindRow(row);
+    document.getElementById("watchlist-count").textContent = String(list.querySelectorAll(".watch-item").length);
+    field(row, "name").focus();
+  });
+
+  batchForm.addEventListener("submit", () => {
+    fillDraft("batch-items-json");
+  });
+
+  saveForm.addEventListener("submit", () => {
+    fillDraft("save-items-json");
+    document.getElementById("save-batch-market").value = document.getElementById("batch-market").value;
+    document.getElementById("save-batch-codes").value = document.getElementById("batch-codes").value;
+  });
+
+  fillDraft("batch-items-json");
+  fillDraft("save-items-json");
+</script>
+<noscript>
+  <p class="banner error">编辑名单需要启用 JavaScript。当前草稿仍会按页面加载时的内容提交。</p>
+</noscript>
+{% endblock %}

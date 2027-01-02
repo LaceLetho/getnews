@@ -11,7 +11,7 @@ import logging
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import FastAPI, Request
 from fastapi.responses import RedirectResponse
@@ -26,6 +26,7 @@ from ..prompt_documents import (
     UnknownPromptError,
     prompts_directory,
 )
+from ..watchlist import ALLOWED_MARKETS, WatchlistConflictError, WatchlistValidationError
 from .auth import LoginThrottle, passwords_match, session_secret
 from .llm_logs import (
     AnalysisLlmLogClient,
@@ -40,7 +41,15 @@ from .railway_logs import (
     RailwayLogError,
     build_railway_log_client_from_env,
 )
-from .storage import LazyConsoleStorage
+from .storage import (
+    MARKET_LABELS,
+    LazyConsoleStorage,
+    draft_items_for_save,
+    inspect_watchlist_draft,
+    merge_pasted_watchlist_codes,
+    parse_watchlist_items_payload,
+    watchlist_item_view,
+)
 from .summary import (
     datasource_public_url,
     format_datasource_description,
@@ -195,6 +204,129 @@ def create_console_app(
         else:
             request.session["flash"] = "数据源已删除"
         return RedirectResponse("/datasources", status_code=303)
+
+    @app.get("/watchlist")
+    async def watchlist_page(request: Request):
+        return _render_watchlist(templates, request, app.state.storage)
+
+    @app.post("/watchlist")
+    async def save_watchlist(request: Request):
+        form = await request.form()
+        action = str(form.get("action") or "save").strip() or "save"
+        version_text = str(form.get("version") or "").strip()
+        batch_market = str(form.get("batch_market") or "us").strip().lower() or "us"
+        batch_codes = str(form.get("batch_codes") or "")
+        try:
+            expected_version = int(version_text)
+        except (TypeError, ValueError):
+            expected_version = 0
+
+        try:
+            draft_items = parse_watchlist_items_payload(form.get("items_json"))
+        except WatchlistValidationError as exc:
+            return _render_watchlist(
+                templates,
+                request,
+                app.state.storage,
+                error=str(exc),
+                batch_market=batch_market,
+                batch_codes=batch_codes,
+                status_code=422,
+            )
+
+        if action == "batch_add":
+            views, item_errors, notes = merge_pasted_watchlist_codes(
+                draft_items,
+                batch_market,
+                batch_codes,
+            )
+            error = None
+            if item_errors:
+                error = "有条目未通过校验，草稿已保留"
+            return _render_watchlist(
+                templates,
+                request,
+                app.state.storage,
+                error=error,
+                items=views,
+                version=expected_version,
+                item_errors=item_errors,
+                notes=notes,
+                batch_market=batch_market,
+                batch_codes="" if not item_errors else batch_codes,
+                unsaved=True,
+                status_code=422 if item_errors else 200,
+            )
+
+        views, item_errors = inspect_watchlist_draft(draft_items)
+        if item_errors:
+            return _render_watchlist(
+                templates,
+                request,
+                app.state.storage,
+                error="有条目未通过校验，草稿已保留",
+                items=views,
+                version=expected_version,
+                item_errors=item_errors,
+                batch_market=batch_market,
+                batch_codes=batch_codes,
+                unsaved=True,
+                status_code=422,
+            )
+
+        try:
+            saved = app.state.storage.save_watchlist(
+                expected_version,
+                draft_items_for_save(draft_items),
+            )
+        except WatchlistValidationError as exc:
+            views, item_errors = inspect_watchlist_draft(draft_items)
+            if not item_errors:
+                item_errors = [{"index": None, "id": None, "message": str(exc)}]
+            return _render_watchlist(
+                templates,
+                request,
+                app.state.storage,
+                error="有条目未通过校验，草稿已保留",
+                items=views,
+                version=expected_version,
+                item_errors=item_errors,
+                batch_market=batch_market,
+                batch_codes=batch_codes,
+                unsaved=True,
+                status_code=422,
+            )
+        except WatchlistConflictError:
+            return _render_watchlist(
+                templates,
+                request,
+                app.state.storage,
+                error="名单已被其他页面更新，请刷新后再保存",
+                items=views,
+                version=expected_version,
+                batch_market=batch_market,
+                batch_codes=batch_codes,
+                unsaved=True,
+                refresh_required=True,
+                status_code=409,
+            )
+        except Exception as exc:
+            logger.error("保存观察名单失败: %s", type(exc).__name__)
+            return _render_watchlist(
+                templates,
+                request,
+                app.state.storage,
+                error="保存观察名单失败，请稍后重试",
+                items=views,
+                version=expected_version,
+                batch_market=batch_market,
+                batch_codes=batch_codes,
+                unsaved=True,
+                status_code=500,
+            )
+
+        request.session["flash"] = f"观察名单已保存（版本 {saved.version}）"
+        return RedirectResponse("/watchlist", status_code=303)
 
     @app.get("/prompts")
     async def prompts_page(request: Request):
@@ -357,6 +489,64 @@ def _render_datasources(
             "list_error": list_error,
             "error": error,
             "form_values": form_values or {},
+            "flash": request.session.pop("flash", None),
+            "flash_error": request.session.pop("flash_error", None),
+        },
+        status_code=status_code,
+    )
+
+
+def _watchlist_markets() -> List[Tuple[str, str]]:
+    return [(market, MARKET_LABELS.get(market, market)) for market in sorted(ALLOWED_MARKETS)]
+
+
+def _render_watchlist(
+    templates: Jinja2Templates,
+    request: Request,
+    storage: Any,
+    error: Optional[str] = None,
+    items: Optional[List[Dict[str, Any]]] = None,
+    version: Optional[int] = None,
+    item_errors: Optional[List[Dict[str, Any]]] = None,
+    notes: Optional[List[str]] = None,
+    batch_market: str = "us",
+    batch_codes: str = "",
+    unsaved: bool = False,
+    refresh_required: bool = False,
+    status_code: int = 200,
+):
+    list_error = None
+    stored_version = version
+    stored_items = items
+    if stored_items is None or stored_version is None:
+        try:
+            document = storage.get_watchlist()
+            stored_version = document.version
+            stored_items = [watchlist_item_view(item) for item in document.items]
+        except Exception as exc:
+            logger.error("读取观察名单失败: %s", type(exc).__name__)
+            list_error = "读取观察名单失败，请稍后重试"
+            stored_version = stored_version or 0
+            stored_items = stored_items or []
+
+    return _render(
+        templates,
+        request,
+        "watchlist.html",
+        {
+            "title": "观察名单",
+            "show_nav": True,
+            "version": stored_version,
+            "items": stored_items,
+            "item_errors": item_errors or [],
+            "notes": notes or [],
+            "markets": _watchlist_markets(),
+            "batch_market": batch_market if batch_market in ALLOWED_MARKETS else "us",
+            "batch_codes": batch_codes,
+            "unsaved": unsaved,
+            "refresh_required": refresh_required,
+            "list_error": list_error,
+            "error": error,
             "flash": request.session.pop("flash", None),
             "flash_error": request.session.pop("flash_error", None),
         },
