@@ -53,6 +53,14 @@ psql "$DATABASE_URL" -f migrations/postgresql/015_drop_datasource_purpose.sql
 
 Runtime startup applies the same change: it deletes intelligence datasources, drops `purpose`, and keeps uniqueness on `(source_type, name)`. Apply it with the code that no longer reads `purpose`. Running it against a process that still selects the column will break datasource reads.
 
+Existing databases also need the watchlist and screening-run tables:
+
+```bash
+psql "$DATABASE_URL" -f migrations/postgresql/016_watchlist_and_screening.sql
+```
+
+That migration creates the versioned `watchlist` document and `screening_runs` records. Runtime startup creates the same tables when they are missing.
+
 4) Datasource bootstrap behavior:
 
 - On first startup, if `datasources` table is empty, the system imports from `config.jsonc`
