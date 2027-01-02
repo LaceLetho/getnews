@@ -37,6 +37,7 @@ from ..models import (
     SemanticSearchConfig,
     TelegramCommandConfig,
 )
+from ..screening import format_screening_rate_lines
 from ..utils.timezone_utils import now_utc8, format_datetime_utc8
 from .telegram.datasource_commands import DatasourceCommandsMixin
 
@@ -1624,6 +1625,7 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
             f"chat_id={chat_id}, 时间窗口={hours}小时"
         )
 
+        result: Optional[Dict[str, Any]] = None
         try:
             result = self.execution_coordinator.analyze_by_time_window(chat_id, hours)
 
@@ -1641,6 +1643,10 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
             )
 
             window_text = window_description or f"最近 {hours} 小时"
+            rate_lines = format_screening_rate_lines(
+                result.get("compression_rate"),
+                result.get("source_coverage"),
+            )
 
             if success:
                 items_processed = result.get("items_processed", 0)
@@ -1650,7 +1656,10 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
                 if not report_content and items_processed == 0:
                     self.logger.info(f"分析成功但无新内容: chat_id={chat_id}, 时间窗口={hours}小时")
                     notification = (
-                        "✅ *分析完成*\n\n" "暂无符合条件的新内容。\n" f"分析范围: {window_text}"
+                        "✅ *分析完成*\n\n"
+                        "暂无符合条件的新内容。\n"
+                        f"{rate_lines}\n"
+                        f"分析范围: {window_text}"
                     )
                     self._send_message_sync(chat_id, notification)
                     return
@@ -1663,6 +1672,7 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
                     notification = (
                         "⚠️ *分析完成但报告为空*\n\n"
                         f"处理项目: {items_processed}\n"
+                        f"{rate_lines}\n"
                         f"分析范围: {window_text}\n"
                         "请检查日志后重试。"
                     )
@@ -1695,6 +1705,7 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
                     notification = (
                         "✅ *分析完成*\n\n"
                         f"处理项目: {items_processed}\n"
+                        f"{rate_lines}\n"
                         f"分析范围: {window_text}\n"
                         "报告已发送。"
                     )
@@ -1706,6 +1717,7 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
                     notification = (
                         "⚠️ *分析完成但报告发送失败*\n\n"
                         f"处理项目: {items_processed}\n"
+                        f"{rate_lines}\n"
                         f"分析范围: {window_text}\n"
                         f"错误: {send_result.error_message}"
                     )
@@ -1716,7 +1728,7 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
                 error_msg = "; ".join(errors) if errors else "未知错误"
                 self.logger.error(f"分析失败: {error_msg}")
 
-                notification = f"❌ *分析失败*\n\n错误信息:\n{error_msg}"
+                notification = f"❌ *分析失败*\n\n{rate_lines}\n\n错误信息:\n{error_msg}"
 
                 self._send_message_sync(chat_id, notification)
 
@@ -1725,7 +1737,11 @@ class TelegramCommandHandler(DatasourceCommandsMixin):
             self.logger.error(error_msg, exc_info=True)
 
             try:
-                notification = f"❌ *分析执行异常*\n\n{str(e)}"
+                rate_lines = format_screening_rate_lines(
+                    result.get("compression_rate") if isinstance(result, dict) else None,
+                    result.get("source_coverage") if isinstance(result, dict) else None,
+                )
+                notification = f"❌ *分析执行异常*\n\n{rate_lines}\n\n{str(e)}"
                 self._send_message_sync(chat_id, notification)
             except Exception as notify_error:
                 self.logger.error(f"发送错误通知失败: {str(notify_error)}")

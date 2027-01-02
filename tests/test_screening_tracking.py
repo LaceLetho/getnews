@@ -23,6 +23,7 @@ from crypto_news_analyzer.reporters.report_generator import (
     create_analyzed_data,
     create_report_generator,
 )
+from crypto_news_analyzer.screening import format_screening_rate_lines
 from crypto_news_analyzer.storage.data_manager import DataManager
 from crypto_news_analyzer.watchlist import validate_watchlist_items
 
@@ -640,5 +641,184 @@ def test_analysis_stage_does_not_reuse_previous_fallback_model(tmp_path: Path) -
             result = controller._execute_analysis_stage(items)
         stored = controller.data_manager.get_screening_run(result["screening_run_id"])
         assert stored["model"] == "deepseek-chat"
+    finally:
+        controller.data_manager.close()
+
+
+def test_format_screening_rate_lines_uses_chinese_labels_and_unavailable() -> None:
+    assert format_screening_rate_lines(0.5, 1.0) == "压缩率: 50.0%\n原文覆盖率: 100.0%"
+    assert format_screening_rate_lines(None, None) == "压缩率: 不可用\n原文覆盖率: 不可用"
+    assert "漏报率" not in format_screening_rate_lines(0.25, 0.5)
+
+
+def test_analysis_stage_exposes_display_rates_for_complete_runs(tmp_path: Path) -> None:
+    controller = _controller_with_store(tmp_path)
+    items = [
+        _content_item("item-1", "第一条", hours_ago=2),
+        _content_item("item-2", "第二条", hours_ago=1),
+    ]
+    controller.content_repository.get_recent_content_items.return_value = items
+    controller.llm_analyzer.analyze_content_batch.return_value = [
+        _event(
+            "合并后的事件",
+            ["https://example.com/item-1", "https://example.com/item-2"],
+            source_item_ids=["item-1", "item-2"],
+        )
+    ]
+    try:
+        with patch(
+            "crypto_news_analyzer.execution_coordinator.detect_market_alerts",
+            return_value=None,
+        ):
+            result = controller._execute_analysis_stage(items)
+
+        assert result["success"] is True
+        assert result["screening_complete"] is True
+        assert result["compression_rate"] == 0.5
+        assert result["source_coverage"] == 1.0
+    finally:
+        controller.data_manager.close()
+
+
+def test_analysis_stage_hides_rates_when_input_empty_or_run_incomplete(
+    tmp_path: Path,
+) -> None:
+    controller = _controller_with_store(tmp_path)
+    items = [
+        _content_item("item-1", "第一条", hours_ago=2),
+        _content_item("item-2", "第二条", hours_ago=1),
+    ]
+    controller.content_repository.get_recent_content_items.return_value = []
+    try:
+        empty_result = controller._execute_analysis_stage([])
+        assert empty_result["compression_rate"] is None
+        assert empty_result["source_coverage"] is None
+
+        controller.content_repository.get_recent_content_items.return_value = items
+        controller.llm_analyzer.analyze_content_batch.return_value = [
+            _event("残留事件", ["https://example.com/item-1"], source_item_ids=["item-1"])
+        ]
+        controller.llm_analyzer.last_failed_batch_count = 1
+        with patch(
+            "crypto_news_analyzer.execution_coordinator.detect_market_alerts",
+            return_value=None,
+        ):
+            incomplete = controller._execute_analysis_stage(items)
+
+        stored = controller.data_manager.get_screening_run(incomplete["screening_run_id"])
+        assert stored["complete"] is False
+        assert stored["compression_rate"] is not None
+        assert incomplete["screening_complete"] is False
+        assert incomplete["compression_rate"] is None
+        assert incomplete["source_coverage"] is None
+    finally:
+        controller.data_manager.close()
+
+
+def test_analysis_stage_hides_rates_when_screening_persist_fails(tmp_path: Path) -> None:
+    controller = _controller_with_store(tmp_path)
+    items = [_content_item("item-1", "第一条")]
+    controller.content_repository.get_recent_content_items.return_value = items
+    controller.llm_analyzer.analyze_content_batch.return_value = [
+        _event("事件", ["https://example.com/item-1"], source_item_ids=["item-1"])
+    ]
+    controller.data_manager.save_screening_run = Mock(side_effect=RuntimeError("write failed"))
+    try:
+        with patch(
+            "crypto_news_analyzer.execution_coordinator.detect_market_alerts",
+            return_value=None,
+        ):
+            result = controller._execute_analysis_stage(items)
+
+        assert result["success"] is True
+        assert result["screening_run_id"] is None
+        assert result["compression_rate"] is None
+        assert result["source_coverage"] is None
+    finally:
+        controller.data_manager.close()
+
+
+def test_analyze_by_time_window_copies_screening_rates(tmp_path: Path) -> None:
+    controller = _controller_with_store(tmp_path)
+    items = [
+        _content_item("item-1", "第一条", hours_ago=2),
+        _content_item("item-2", "第二条", hours_ago=1),
+    ]
+    controller.content_repository.get_content_items_since = Mock(return_value=items)
+    controller.analysis_repository = Mock()
+    controller.analysis_repository.get_last_successful_analysis.return_value = None
+    controller.llm_analyzer.analyze_content_batch.return_value = [
+        _event(
+            "合并后的事件",
+            ["https://example.com/item-1", "https://example.com/item-2"],
+            source_item_ids=["item-1", "item-2"],
+        )
+    ]
+    controller._execute_reporting_stage = Mock(
+        return_value={
+            "success": True,
+            "report_content": "report",
+            "document_content": "document",
+            "errors": [],
+        }
+    )
+    try:
+        with patch(
+            "crypto_news_analyzer.execution_coordinator.detect_market_alerts",
+            return_value=None,
+        ):
+            result = controller.analyze_by_time_window(chat_id="chat_1", time_window_hours=6)
+
+        assert result["success"] is True
+        assert result["compression_rate"] == 0.5
+        assert result["source_coverage"] == 1.0
+        assert result["screening_run_id"]
+    finally:
+        controller.data_manager.close()
+
+
+def test_coordinate_workflow_appends_rates_to_scheduled_telegram_report(
+    tmp_path: Path,
+) -> None:
+    controller = _controller_with_store(tmp_path)
+    controller._execute_crawling_stage = Mock(
+        return_value={
+            "success": True,
+            "content_items": [_content_item("item-1", "第一条")],
+            "crawl_status": Mock(),
+            "errors": [],
+        }
+    )
+    controller._execute_analysis_stage = Mock(
+        return_value={
+            "success": True,
+            "categorized_items": {"Stock": [Mock()]},
+            "analysis_results": [Mock()],
+            "errors": [],
+            "compression_rate": 0.5,
+            "source_coverage": 1.0,
+        }
+    )
+    controller._execute_reporting_stage = Mock(
+        return_value={
+            "success": True,
+            "report_content": "scheduled report",
+            "document_content": "download document",
+            "errors": [],
+        }
+    )
+    controller._execute_sending_stage = Mock(return_value={"success": True, "errors": []})
+    try:
+        result = controller.coordinate_workflow()
+        sent_report = controller._execute_sending_stage.call_args.args[0]
+        sent_document = controller._execute_sending_stage.call_args.kwargs["document_content"]
+
+        assert result["success"] is True
+        assert "scheduled report" in sent_report
+        assert "压缩率: 50.0%" in sent_report
+        assert "原文覆盖率: 100.0%" in sent_report
+        assert "漏报率" not in sent_report
+        assert sent_document == "download document"
+        assert "压缩率" not in sent_document
     finally:
         controller.data_manager.close()

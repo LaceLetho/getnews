@@ -124,6 +124,24 @@ def new_screening_run_id() -> str:
     return uuid4().hex
 
 
+def format_screening_rate_value(value: Any) -> str:
+    """Format one stored rate for Telegram, or mark it unavailable."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return "不可用"
+    return f"{value * 100:.1f}%"
+
+
+def format_screening_rate_lines(
+    compression_rate: Any = None,
+    source_coverage: Any = None,
+) -> str:
+    """Return the two Chinese screening-rate lines shown after analysis."""
+    return (
+        f"压缩率: {format_screening_rate_value(compression_rate)}\n"
+        f"原文覆盖率: {format_screening_rate_value(source_coverage)}"
+    )
+
+
 def summarize_evaluation_runs(runs: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
     """Average rates over complete runs only. Coverage is not treated as miss rate."""
     counted = [run for run in runs if run.get("counted_as_evaluation")]
