@@ -34,10 +34,12 @@ def test_setup_logging_redacts_telegram_bot_urls_and_tokens(tmp_path):
 
 def test_redact_keeps_beijing_clock_times_and_still_hides_bot_tokens():
     market_line = (
-        "META -1.52% 相对 QQQ -0.54% 稳健z 5.40 超过优先门槛 5.00 "
+        "META -1.52% 相对 QQQ -0.54% 稳健 z-score 5.40 超过优先门槛 5.00 "
         "北京时间 01-02 07:00 至 01-02 13:00"
     )
-    crypto_line = "BTC -2.09% 稳健z 3.20 超过普通门槛 3.00 北京时间 01-02 08:05 至 01-02 09:05"
+    crypto_line = (
+        "BTC -2.09% 稳健 z-score 3.20 超过普通门槛 3.00 北京时间 01-02 08:05 至 01-02 09:05"
+    )
     real_token = "110201543:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"
 
     assert _redact_telegram_sensitive_text(market_line) == market_line
@@ -59,7 +61,7 @@ def test_setup_logging_keeps_market_alert_clock_times(tmp_path):
     root_logger.addHandler(capture_handler)
 
     market_line = (
-        "META -1.52% 相对 QQQ -0.54% 稳健z 5.40 超过优先门槛 5.00 "
+        "META -1.52% 相对 QQQ -0.54% 稳健 z-score 5.40 超过优先门槛 5.00 "
         "北京时间 01-02 07:00 至 01-02 13:00"
     )
     try:

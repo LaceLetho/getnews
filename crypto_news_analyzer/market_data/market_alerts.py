@@ -1083,7 +1083,7 @@ def _format_score_clause(
     if kind == "fallback_ratio":
         return f" 兜底幅度比 {alert.z_score:.2f} 超过门槛 {threshold:.2f}"
     gate = "优先门槛" if alert.priority else "普通门槛"
-    return f" 稳健z {alert.z_score:.2f} 超过{gate} {threshold:.2f}"
+    return f" 稳健 z-score {alert.z_score:.2f} 超过{gate} {threshold:.2f}"
 
 
 def _format_alert_line(

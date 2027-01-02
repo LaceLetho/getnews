@@ -406,7 +406,7 @@ class TestPeriodAlerts:
         assert alert.z_score >= alert.score_threshold
         text = format_market_alerts(result)
         assert text is not None
-        assert "稳健z" in text
+        assert "稳健 z-score" in text
         assert "超过普通门槛" in text or "超过优先门槛" in text
 
     def test_three_hour_alert_when_one_hour_is_below_magnitude_floor(self) -> None:
@@ -545,7 +545,7 @@ class TestPeriodAlerts:
         text = format_market_alerts(result)
         assert text is not None
         assert "兜底幅度比 1.50 超过门槛 1.00" in text
-        assert "稳健z" not in text
+        assert "稳健 z-score" not in text
 
 
 class TestGapsSessionsAndDst:
@@ -884,7 +884,7 @@ class TestAlertFormatting:
         beijing_end = window_end.astimezone(BEIJING).strftime("%m-%d %H:%M")
         assert f"至 {beijing_end}" in text
         assert "北京时间" in text
-        assert "稳健z" in text or "兜底幅度比" in text
+        assert "稳健 z-score" in text or "兜底幅度比" in text
         if any(alert.priority for alert in result.alerts):
             assert "优先门槛" in text
 
@@ -931,12 +931,12 @@ class TestAlertFormatting:
 
         assert text is not None
         assert (
-            "META -1.52% 相对 QQQ -0.54% 稳健z 5.40 超过优先门槛 5.00 "
+            "META -1.52% 相对 QQQ -0.54% 稳健 z-score 5.40 超过优先门槛 5.00 "
             "北京时间 01-02 07:00 至 01-02 13:00" in text
         )
         btc_line = next(line for line in text.splitlines() if line.startswith("BTC "))
         assert btc_line == (
-            "BTC -2.09% 稳健z 3.20 超过普通门槛 3.00 北京时间 01-02 12:00 至 01-02 13:00"
+            "BTC -2.09% 稳健 z-score 3.20 超过普通门槛 3.00 北京时间 01-02 12:00 至 01-02 13:00"
         )
         assert "相对" not in btc_line
         assert "优先（" not in text
@@ -967,7 +967,7 @@ class TestAlertFormatting:
         )
 
         assert text == (
-            "NVDA +3.20% 相对 SPY +2.10% 稳健z 4.40 超过普通门槛 3.00 "
+            "NVDA +3.20% 相对 SPY +2.10% 稳健 z-score 4.40 超过普通门槛 3.00 "
             "北京时间 01-02 12:00 至 01-02 13:00"
         )
 
@@ -998,7 +998,7 @@ class TestAlertFormatting:
             "ETH +2.50% 相对 BTC +0.40% 兜底幅度比 1.25 超过门槛 1.00 "
             "北京时间 01-02 12:00 至 01-02 13:00"
         )
-        assert "稳健z" not in text
+        assert "稳健 z-score" not in text
 
     def test_omits_metric_numbers_when_score_is_not_finite(self) -> None:
         close_time = datetime(2026, 1, 2, 5, 0, tzinfo=UTC)
@@ -1021,6 +1021,6 @@ class TestAlertFormatting:
         text = format_market_alerts(MarketAlertResult(alerts=[btc]))
 
         assert text == "BTC -2.09% 北京时间 01-02 12:00 至 01-02 13:00"
-        assert "稳健z" not in text
+        assert "稳健 z-score" not in text
         assert "兜底幅度比" not in text
         assert "nan" not in text.lower()
