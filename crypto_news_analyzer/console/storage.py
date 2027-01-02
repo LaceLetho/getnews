@@ -254,7 +254,7 @@ def inspect_watchlist_draft(
         try:
             validate_watchlist_items([draft])
         except WatchlistValidationError as exc:
-            message = _watchlist_error_text(str(exc), index)
+            message = _watchlist_error_text(str(exc), index, str(draft.get("name") or ""))
             view["error"] = message
             errors.append({"index": index, "id": draft.get("id"), "message": message})
         views.append(view)
@@ -301,6 +301,7 @@ def merge_pasted_watchlist_codes(
     merged = [dict(item) for item in raw_items]
     added = 0
     skipped = 0
+    skipped_codes: List[str] = []
     seen_paste = set()
 
     for token in tokens:
@@ -308,13 +309,13 @@ def merge_pasted_watchlist_codes(
         if not symbol:
             continue
         paste_key = (market_key, symbol)
-        if paste_key in seen_paste:
+        if paste_key in seen_paste or paste_key in existing_keys:
             skipped += 1
+            if symbol not in skipped_codes:
+                skipped_codes.append(symbol)
+            seen_paste.add(paste_key)
             continue
         seen_paste.add(paste_key)
-        if paste_key in existing_keys:
-            skipped += 1
-            continue
         merged.append(
             {
                 "id": f"wl-{uuid.uuid4().hex[:12]}",
@@ -334,7 +335,8 @@ def merge_pasted_watchlist_codes(
     if added:
         notes.append(f"已加入 {added} 个代码，保存后生效")
     if skipped:
-        notes.append(f"已跳过 {skipped} 个重复代码，原有设置保持不变")
+        listed = "、".join(skipped_codes)
+        notes.append(f"已跳过 {skipped} 个重复代码（{listed}），原有设置保持不变")
     if not added and not skipped:
         errors.append({"index": None, "id": None, "message": "没有可加入的代码"})
     return views, errors, notes
@@ -388,27 +390,37 @@ def _split_codes(text: str) -> List[str]:
     return [part for part in normalized.split() if part]
 
 
-def _watchlist_error_text(message: str, index: Optional[int]) -> str:
-    prefix = f"第 {index + 1} 项：" if index is not None else ""
-    translated = message
-    replacements = (
-        ("cannot be empty", "不能为空"),
-        ("must be an object", "必须是对象"),
-        ("aliases must be a list", "别名必须是列表"),
-        ("aliases must be non-empty strings", "别名必须是非空文本"),
-        ("symbol must be a string", "代码必须是文本"),
-        ("must be a boolean", "开关必须是布尔值"),
-        ("has unsupported market", "市场不受支持"),
-        ("needs a symbol when market watching is enabled", "开启行情监控时需要代码"),
-        ("Duplicate watchlist id", "观察名单 ID 重复"),
-        ("Duplicate watchlist symbol", "同一市场代码重复"),
-        ("Watchlist items must be a list", "观察名单必须是列表"),
-    )
-    for source, target in replacements:
-        if source in translated:
-            translated = translated.replace(source, target)
-            break
-    return prefix + translated
+def _watchlist_error_text(message: str, index: Optional[int], name: str = "") -> str:
+    label = name.strip() or (f"第 {index + 1} 项" if index is not None else "名单")
+    if "needs a symbol when market watching is enabled" in message:
+        detail = "开启行情监控时需要代码"
+    elif "name cannot be empty" in message:
+        detail = "名称不能为空"
+    elif "id cannot be empty" in message:
+        detail = "ID 不能为空"
+    elif "cannot be empty" in message:
+        detail = "不能为空"
+    elif "unsupported market" in message:
+        detail = "市场不受支持"
+    elif "Duplicate watchlist id" in message:
+        detail = "观察名单 ID 重复"
+    elif "Duplicate watchlist symbol" in message:
+        detail = "同一市场代码重复"
+    elif "aliases must be non-empty strings" in message:
+        detail = "别名必须是非空文本"
+    elif "aliases must be a list" in message:
+        detail = "别名必须是列表"
+    elif "symbol must be a string" in message:
+        detail = "代码必须是文本"
+    elif "must be a boolean" in message:
+        detail = "开关必须是布尔值"
+    elif "must be an object" in message:
+        detail = "必须是对象"
+    elif "must be a list" in message:
+        detail = "必须是列表"
+    else:
+        detail = message
+    return f"{label}：{detail}"
 
 
 def _attach_duplicate_errors(

@@ -766,6 +766,8 @@ def test_watchlist_batch_add_dedupes_and_keeps_existing_settings(tmp_path: Path)
         assert drafted.status_code == 200
         assert "已加入 1 个代码" in drafted.text
         assert "已跳过" in drafted.text
+        assert "NVDA" in drafted.text
+        assert "Watchlist item" not in drafted.text
         assert "TSLA" in drafted.text
         assert "GPU" in drafted.text
         unchanged = storage.get_watchlist()
@@ -834,9 +836,9 @@ def test_watchlist_invalid_save_keeps_draft_and_item_errors(tmp_path: Path):
         )
         assert failed.status_code == 422
         assert "草稿已保留" in failed.text
-        assert "Broken Co" in failed.text
-        assert "开启行情监控时需要代码" in failed.text
-        assert "不能为空" in failed.text
+        assert "Broken Co：开启行情监控时需要代码" in failed.text
+        assert "名称不能为空" in failed.text
+        assert "Watchlist item" not in failed.text
         latest = storage.get_watchlist()
         assert latest.version == document.version
         assert all(item.id != "wl-broken" for item in latest.items)

@@ -19,6 +19,8 @@
 
 * { box-sizing: border-box; }
 
+[hidden] { display: none !important; }
+
 body {
   margin: 0;
   background: var(--paper);
@@ -279,6 +281,7 @@ textarea.prompt-body {
 .watchlist-list {
   display: grid;
   gap: 12px;
+  padding-bottom: 16px;
 }
 
 .watch-item {
@@ -345,6 +348,7 @@ label.check input {
   .topbar, nav { flex-wrap: wrap; }
   .grid { grid-template-columns: 1fr; }
   .watch-grid { grid-template-columns: 1fr; }
+  .watchlist-list { padding-bottom: 96px; }
   .watchlist-save { justify-content: stretch; }
   .watchlist-save button { width: 100%; }
 }
