@@ -842,6 +842,25 @@ def test_watchlist_invalid_save_keeps_draft_and_item_errors(tmp_path: Path):
         latest = storage.get_watchlist()
         assert latest.version == document.version
         assert all(item.id != "wl-broken" for item in latest.items)
+
+        bad_aliases = _watchlist_payload(document)
+        bad_aliases[0]["aliases"] = 123
+        bad_aliases[0]["name"] = "Alias Draft"
+        alias_failed = client.post(
+            "/watchlist",
+            data={
+                "action": "save",
+                "version": str(document.version),
+                "items_json": json.dumps(bad_aliases),
+            },
+        )
+        assert alias_failed.status_code == 422
+        assert "草稿已保留" in alias_failed.text
+        assert "Alias Draft" in alias_failed.text
+        assert "别名必须是列表" in alias_failed.text
+        latest = storage.get_watchlist()
+        assert latest.version == document.version
+        assert all(item.name != "Alias Draft" for item in latest.items)
     finally:
         data_manager.close()
 

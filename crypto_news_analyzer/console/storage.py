@@ -183,13 +183,18 @@ def watchlist_item_view(item: Any) -> Dict[str, Any]:
         payload = dict(item)
     else:
         payload = {}
-    aliases = payload.get("aliases") or []
+    aliases = payload.get("aliases")
+    if aliases is None:
+        aliases = []
     if isinstance(aliases, str):
         alias_text = aliases
         alias_list = _split_aliases(aliases)
-    else:
+    elif isinstance(aliases, (list, tuple)):
         alias_list = [str(alias) for alias in aliases]
         alias_text = ", ".join(alias_list)
+    else:
+        alias_list = []
+        alias_text = str(aliases)
     symbol = payload.get("symbol")
     return {
         "id": str(payload.get("id") or ""),
