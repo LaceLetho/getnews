@@ -20,7 +20,7 @@ import threading
 import time
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 from dataclasses import dataclass, asdict
 from enum import Enum
 import json
@@ -49,6 +49,7 @@ from .screening import (
     collect_cited_input_ids,
     compute_screening_metrics,
     event_records,
+    format_screening_rate_lines,
     new_screening_run_id,
     template_summary_from_text,
     watchlist_snapshot_payload,
@@ -1026,7 +1027,10 @@ class MainController:
                 result["errors"].extend(report_result["errors"])
                 return result
 
-            report_content = report_result["report_content"]
+            report_content = self._with_screening_rate_lines(
+                report_result["report_content"],
+                analysis_result,
+            )
             document_content = report_result.get("document_content")
 
             # 阶段4: 报告发送
@@ -1277,7 +1281,7 @@ class MainController:
             if not all_content_items:
                 self.logger.info("没有内容需要分析")
                 watchlist_snapshot, _used_default_news_focus = self._capture_task_watchlist()
-                run_id = self._persist_screening_run(
+                run_id, metrics = self._persist_screening_run(
                     content_items=[],
                     events=[],
                     time_window_hours=time_window_hours,
@@ -1288,7 +1292,7 @@ class MainController:
                     complete=True,
                 )
                 result["success"] = True
-                result["screening_run_id"] = run_id
+                result.update(self._screening_display_payload(run_id, metrics))
                 return result
 
             all_content_items = sort_content_items_oldest_first(all_content_items)
@@ -1321,7 +1325,7 @@ class MainController:
 
             failed_batch_count = self._analyzer_failed_batch_count()
             invalid_sources = self._analyzer_invalid_sources()
-            run_id = self._persist_screening_run(
+            run_id, metrics = self._persist_screening_run(
                 content_items=all_content_items,
                 events=events,
                 time_window_hours=time_window_hours,
@@ -1337,9 +1341,9 @@ class MainController:
                     "success": True,
                     "categorized_items": categorized_items,
                     "analysis_results": events,
-                    "screening_run_id": run_id,
                 }
             )
+            result.update(self._screening_display_payload(run_id, metrics))
 
         except Exception as e:
             error_msg = f"内容分析阶段失败: {str(e)}"
@@ -1352,7 +1356,7 @@ class MainController:
                     WatchlistDocument(version=0, items=default_watchlist_items())
                 )
             failed_items = locals().get("all_content_items") or []
-            run_id = self._persist_screening_run(
+            run_id, metrics = self._persist_screening_run(
                 content_items=failed_items if isinstance(failed_items, list) else [],
                 events=[],
                 time_window_hours=self._resolve_analysis_time_window_hours(
@@ -1364,7 +1368,7 @@ class MainController:
                 invalid_sources=self._analyzer_invalid_sources(),
                 complete=False,
             )
-            result["screening_run_id"] = run_id
+            result.update(self._screening_display_payload(run_id, metrics))
 
         return result
 
@@ -1434,11 +1438,8 @@ class MainController:
         failed_batch_count: int,
         invalid_sources: List[Any],
         complete: bool,
-    ) -> Optional[str]:
+    ) -> Tuple[Optional[str], Dict[str, Any]]:
         """Write one screening run. Persistence failures only warn."""
-        if self.data_manager is None or not hasattr(self.data_manager, "save_screening_run"):
-            return None
-
         cited_ids = collect_cited_input_ids(events)
         metrics = compute_screening_metrics(
             len(content_items),
@@ -1447,6 +1448,9 @@ class MainController:
             failed_batch_count=failed_batch_count,
             complete=complete,
         )
+        if self.data_manager is None or not hasattr(self.data_manager, "save_screening_run"):
+            return None, metrics
+
         run_id = new_screening_run_id()
         payload = {
             "id": run_id,
@@ -1469,10 +1473,44 @@ class MainController:
         }
         try:
             self.data_manager.save_screening_run(payload)
-            return run_id
+            return run_id, metrics
         except Exception as exc:
             self.logger.warning("写入筛选记录失败: %s", exc)
-            return None
+            return None, metrics
+
+    def _screening_display_payload(
+        self,
+        run_id: Optional[str],
+        metrics: Optional[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """Return Telegram-safe screening fields. Missing or incomplete runs hide rates."""
+        complete = bool(metrics.get("complete")) if isinstance(metrics, dict) else False
+        show_rates = bool(run_id) and complete
+        compression_rate = None
+        source_coverage = None
+        if show_rates and isinstance(metrics, dict):
+            compression_rate = metrics.get("compression_rate")
+            source_coverage = metrics.get("source_coverage")
+        return {
+            "screening_run_id": run_id,
+            "screening_complete": complete,
+            "compression_rate": compression_rate,
+            "source_coverage": source_coverage,
+        }
+
+    def _with_screening_rate_lines(
+        self,
+        report_content: str,
+        analysis_result: Dict[str, Any],
+    ) -> str:
+        """Append compression and coverage lines to a Telegram chat report."""
+        rate_lines = format_screening_rate_lines(
+            analysis_result.get("compression_rate"),
+            analysis_result.get("source_coverage"),
+        )
+        if not report_content:
+            return rate_lines
+        return f"{report_content.rstrip()}\n\n{rate_lines}"
 
     def _capture_task_watchlist(self) -> tuple[WatchlistSnapshot, bool]:
         """Read the watchlist once for this task, falling back when storage fails."""
@@ -2492,6 +2530,10 @@ class MainController:
             "execution_id": execution_id,
             "final_report_messages": [],
             "errors": [],
+            "screening_run_id": None,
+            "screening_complete": False,
+            "compression_rate": None,
+            "source_coverage": None,
         }
         recipient_key = self._resolve_manual_recipient_key(chat_id, manual_source)
 
@@ -2533,6 +2575,14 @@ class MainController:
                 analysis_time_window_hours=time_window_hours,
                 preloaded_content_items=content_items,
                 manual_historical_titles=manual_historical_titles,
+            )
+            result.update(
+                {
+                    "screening_run_id": analysis_result.get("screening_run_id"),
+                    "screening_complete": analysis_result.get("screening_complete", False),
+                    "compression_rate": analysis_result.get("compression_rate"),
+                    "source_coverage": analysis_result.get("source_coverage"),
+                }
             )
             if not analysis_result["success"]:
                 result["errors"].extend(analysis_result["errors"])

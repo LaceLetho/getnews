@@ -129,7 +129,9 @@ class _HistoricalCoordinatorStub:
         self.data_manager = _HistoricalDataManagerStub()
         self.cache_manager = _HistoricalCacheManagerStub()
         self.telegram_sender = Mock()
-        self.telegram_sender.send_report_to_chat.return_value = Mock(success=True, error_message=None)
+        self.telegram_sender.send_report_to_chat.return_value = Mock(
+            success=True, error_message=None
+        )
         self.analyze_calls = []
         self.report_titles_by_chat = {}
 
@@ -270,6 +272,7 @@ def test_analyze_no_content_sends_success_notification_instead_of_failure():
     )
 
     sent_messages = []
+
     def _capture_message(user_id, message):
         sent_messages.append(message)
 
@@ -287,6 +290,9 @@ def test_analyze_no_content_sends_success_notification_instead_of_failure():
     assert sent_messages
     assert "✅ *分析完成*" in sent_messages[0]
     assert "暂无符合条件的新内容" in sent_messages[0]
+    assert "压缩率: 不可用" in sent_messages[0]
+    assert "原文覆盖率: 不可用" in sent_messages[0]
+    assert "漏报率" not in sent_messages[0]
     assert "分析失败" not in sent_messages[0]
 
 
@@ -460,7 +466,9 @@ def test_analyze_failed_telegram_send_does_not_cache_titles_or_advance_history()
     assert coordinator.data_manager.get_last_successful_analysis_time("telegram:chat_1") is None
     assert coordinator.analyze_calls[0]["historical_titles"] == []
 
-    coordinator.telegram_sender.send_report_to_chat.return_value = Mock(success=True, error_message=None)
+    coordinator.telegram_sender.send_report_to_chat.return_value = Mock(
+        success=True, error_message=None
+    )
 
     handler._execute_analyze_and_notify(
         user_id="1",
@@ -566,3 +574,125 @@ def test_analyze_notifies_when_document_send_fails_but_keeps_success():
     assert "报告已发送。" in sent_messages[-1]
     assert "文件发送失败。" in sent_messages[-1]
     coordinator._record_manual_analysis_success.assert_called_once()
+
+
+def test_analyze_completion_message_includes_screening_rates():
+    coordinator = _CoordinatorStub(None)
+    coordinator._analyze_result = {
+        "success": True,
+        "report_content": "# report",
+        "items_processed": 4,
+        "execution_id": "exec_1",
+        "errors": [],
+        "compression_rate": 0.5,
+        "source_coverage": 0.75,
+    }
+    coordinator.telegram_sender.send_report_to_chat.return_value = Mock(
+        success=True,
+        error_message=None,
+        document_error=None,
+    )
+
+    sent_messages = []
+    handler = TelegramCommandHandler(
+        bot_token="token",
+        execution_coordinator=coordinator,
+        config=TelegramCommandConfig(),
+    )
+    handler._send_message_sync = lambda chat_id, message: sent_messages.append(message)
+    handler._log_command_execution = lambda *args, **kwargs: None
+
+    handler._execute_analyze_and_notify(
+        user_id="1",
+        username="tester",
+        chat_id="chat_1",
+        hours=2,
+        window_description="最近 2 小时",
+    )
+
+    assert sent_messages
+    assert "处理项目: 4" in sent_messages[-1]
+    assert "压缩率: 50.0%" in sent_messages[-1]
+    assert "原文覆盖率: 75.0%" in sent_messages[-1]
+    assert "漏报率" not in sent_messages[-1]
+    assert "报告已发送。" in sent_messages[-1]
+
+
+def test_analyze_completion_message_marks_missing_rates_unavailable():
+    coordinator = _CoordinatorStub(None)
+    coordinator._analyze_result = {
+        "success": True,
+        "report_content": "# report",
+        "items_processed": 2,
+        "execution_id": "exec_1",
+        "errors": [],
+        "compression_rate": None,
+        "source_coverage": None,
+    }
+    coordinator.telegram_sender.send_report_to_chat.return_value = Mock(
+        success=True,
+        error_message=None,
+        document_error=None,
+    )
+
+    sent_messages = []
+    handler = TelegramCommandHandler(
+        bot_token="token",
+        execution_coordinator=coordinator,
+        config=TelegramCommandConfig(),
+    )
+    handler._send_message_sync = lambda chat_id, message: sent_messages.append(message)
+    handler._log_command_execution = lambda *args, **kwargs: None
+
+    handler._execute_analyze_and_notify(
+        user_id="1",
+        username="tester",
+        chat_id="chat_1",
+        hours=2,
+        window_description="最近 2 小时",
+    )
+
+    assert sent_messages
+    assert "处理项目: 2" in sent_messages[-1]
+    assert "压缩率: 不可用" in sent_messages[-1]
+    assert "原文覆盖率: 不可用" in sent_messages[-1]
+    assert "漏报率" not in sent_messages[-1]
+
+
+def test_analyze_send_failure_message_includes_screening_rates():
+    coordinator = _CoordinatorStub(None)
+    coordinator._analyze_result = {
+        "success": True,
+        "report_content": "# report",
+        "items_processed": 2,
+        "execution_id": "exec_1",
+        "errors": [],
+        "compression_rate": 0.0,
+        "source_coverage": 1.0,
+    }
+    coordinator.telegram_sender.send_report_to_chat.return_value = Mock(
+        success=False,
+        error_message="send failed",
+    )
+
+    sent_messages = []
+    handler = TelegramCommandHandler(
+        bot_token="token",
+        execution_coordinator=coordinator,
+        config=TelegramCommandConfig(),
+    )
+    handler._send_message_sync = lambda chat_id, message: sent_messages.append(message)
+    handler._log_command_execution = lambda *args, **kwargs: None
+
+    handler._execute_analyze_and_notify(
+        user_id="1",
+        username="tester",
+        chat_id="chat_1",
+        hours=2,
+        window_description="最近 2 小时",
+    )
+
+    assert sent_messages
+    assert "分析完成但报告发送失败" in sent_messages[-1]
+    assert "压缩率: 0.0%" in sent_messages[-1]
+    assert "原文覆盖率: 100.0%" in sent_messages[-1]
